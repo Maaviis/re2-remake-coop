@@ -2,13 +2,44 @@
 
 ## Befund und Abgrenzung
 
+Der native Einzelinstanzvergleich ist jetzt ausgeführt (**E3**):
+
+| Eingabe | Nativer Import | Katalog und Load |
+| --- | --- | --- |
+| A · ursprüngliche Kontokennung | Drei Dateien bestätigt, Ergebnis 1 | Slot 0, ein erlaubter Load, Welt mit gehaltener Pause |
+| B · synthetische andere Kennung in allen drei Hüllen | Drei Dateien bestätigt, Ergebnis 1 | Keine Slot-0-Referenz; `checkpoint_catalog_timeout`, null Loads |
+| A′ · dieselbe synthetische Quelle lokal auf die aktuelle Kennung zurückgesetzt | Drei Dateien bestätigt, Ergebnis 1 | Slot 0, ein erlaubter Load, Welt mit gehaltener Pause |
+
+Der erste fehlende Übergang in B ist **abgeschlossener Import → verwendbarer
+nativer Katalogbeleg**. Der beobachtete Aufruf
+`SaveDataManager.getSaveFileDetail(1, 0)` liefert keine Detailinstanz. Der Katalog
+meldet `checkpoint_catalog_timeout`; der Loader wurde nicht aufgerufen. Die
+native Schreibsperre bleibt aktiv, ohne verweigerte Schreibaufrufe. A und A′
+erreichen Leon A/Standard/Karte 174/Gebiet 0; drei getrennte Zeitproben zeigen
+eingefrorene Spieluhren und unveränderten Ort. Alle Läufe enden mit restauriertem
+Profil, identitätsgleichem ursprünglichem Testordner, unverändertem Originalarchiv
+und stabil geprüftem lokalem Steam-Cache. Jeweils zwölf Audiositzungen sind auf
+1 % zurückgelesen. [E3-Messbericht mit Belegauszug](../../validation/native-checkpoint-account-ab-2026-11-28.json).
+
+Geprüft wurde das unveränderte Produktpaket **`873368c`**, RE2 11636119/TDB 70,
+REFramework `d1461375`. Lobby, Gast und gemeinsamer Start sind modelliert; der
+Controller läuft im privaten Python-Testprozess mit gegen das ZIP geprüften
+Quellen. A′ wählt im Modell die lokale abgeleitete Generation. Die gemeinsame
+Bindung von Host-Quelldigest und lokaler Variante ist damit noch nicht umgesetzt.
+Die Nutzdaten stammen vom selben echten Konto; nur die äußere Kontokennung ist
+synthetisch geändert. Die tatsächliche Ladbarkeit fremder Kontonutzdaten, der
+Steam-Neustart-/Lobbyablauf und E4 bleiben offen. Dieser Komponententest gibt
+weder aktuelles main noch das neue CI-Paket für gemeinsames Spielen frei.
+
+### Vorherige Formatanalyse (E2)
+
 Die drei historischen nativen Testdateien enthalten jeweils eine verschlüsselte
 32-Bit-Kontokennung. Im Offline-Versuch stimmt sie mit dem privaten ursprünglichen
 Steam-Profilpfad überein. Die äußeren Header sind `DSSS / 2 / 3 / 3`.
 Die Archivbytes stimmen mit dem früheren
 [E3-Importbeleg](../../validation/native-checkpoint-workspace-2026-11-26.json)
-überein. Diese neue Analyse ist **E2**: kein Spielstart, kein zweites Konto und
-kein beobachteter nativer Ladefehler.
+überein. Diese vorausgehende Formatanalyse ist **E2**; ihr Bericht enthält
+keinen Spielstart oder zweiten Steam-Account.
 
 Eine Umsetzung der Kontokennung nur im Speicher verändert bei diesen Dateien
 ausschließlich den verschlüsselten Block an Offset 24–31 und die abschließende
@@ -28,9 +59,9 @@ Elf Tests vergleichen unter anderem den veröffentlichten Klartext und ein
 separat mit unveränderten C#-Klassen erzeugtes Referenzergebnis. Ein eigener
 Roundtrip allein gilt dabei nicht als Referenz.
 
-Die Inkompatibilität eines fremden Kontos im laufenden RE2 ist damit **nicht
-nachgewiesen**. Der Zwei-PC-Versuch muss zeigen, ob RE2 die Kennung auf diesem
-Build prüft und an welchem Übergang ein unveränderter Host-Checkpoint scheitert.
+Zusätzlich stimmt die konkrete Hüllenumsetzung aller drei nativen Testdateien
+mit den unabhängig kompilierten unveränderten C#-Referenzklassen überein. Der
+Katalogbefund aus E3 beruht damit auf einer gesondert geprüften Umsetzung.
 
 ## Gegenwärtiger Importvertrag
 
@@ -75,11 +106,16 @@ Der zusätzliche lokale Beleg müsste mindestens folgende Bindungen enthalten:
 - dieselbe Prozess-, Schutzlauf-, Mount-, Mitgliedschafts- und Versuchskopplung
   wie die bestehende Vorbereitung.
 
-Der native Import braucht dafür einen gesondert versionierten Variantenpfad.
-Sein Zielkonto muss aus dem lokalen Steam-Kontext stammen. Er muss die Quelle
-und die Ableitung prüfen und jede Änderung außerhalb des Kontoblocks und der
-Prüfsumme zurückweisen. Nur die drei festen Dateien dürfen in den geschützten
-Koop-Arbeitsordner gelangen. Eine Hostgeneration wird dabei nie umgeschrieben.
+Der E3-Rückvergleich zeigt, dass der vorhandene native Import bereits eine
+lokale abgeleitete Generation mit den bisherigen drei Dateihashes verarbeiten
+kann. Dieser Schreibpfad soll weiterverwendet werden. Die Abstimmung betrifft
+die darüber liegende Bindung: gemeinsamer Host-Quelldigest einerseits und
+lokaler Archiv-/Importdigest andererseits. Die Quelle und die Ableitung müssen
+beide geprüft bleiben. Das Zielkonto kommt ausschließlich aus dem lokal
+authentifizierten Steam-Kontext; Änderungen außerhalb des Kontoblocks und der
+Prüfsumme werden zurückgewiesen. Nur die drei festen Dateien dürfen in den
+geschützten Koop-Arbeitsordner gelangen. Eine Hostgeneration wird dabei nie
+umgeschrieben.
 
 `CheckpointReadiness._verify()`, `read_prepared_checkpoint` und die native
 Checkpoint-Zulassung müssten anschließend sowohl die unveränderte Quelle als
@@ -95,11 +131,11 @@ Die Phasenfolge aus [STABILITY_RECOVERY.md](../testing/STABILITY_RECOVERY.md)
 und Sashas [Issue #180](https://github.com/Maaviis/re2-remake-coop/issues/180)
 gilt weiter. Diese Untersuchung aktiviert keine neue Spieloption.
 
-Nach passender Freigabe auf demselben geprüften ZIP zuerst den unveränderten
-Host-Checkpoint auf dem echten Gastkonto importieren. Pro Rolle Importstatus,
-Katalogstatus/Referenz, ersten Ladeaufruf und ersten abweichenden Übergang
-sichern. Ohne diesen Lauf bleibt die native Kontoprüfung eine offene Frage.
-Falls eine Kontoadaption erforderlich ist, folgt ein gesonderter Kandidat mit
-unveränderter Hostquelle und nachgewiesener lokaler Ableitung. Erst der
-gemeinsame Welt-Wiedereinstieg beider Konten sowie die Wiederherstellungsprüfung
-erfüllen die entsprechende E4-Abnahme.
+Der erste native Übergang ist durch den synthetischen E3-Vergleich eingegrenzt.
+Für die Umsetzung entscheidet Sasha über die versionierte Vorbereitungs-/Policy-
+Bindung und die Capability-Aushandlung. Nach passender Phasenfreigabe folgt ein
+gesonderter Kandidat mit unveränderter Hostquelle und nachgewiesener lokaler
+Ableitung auf dem echten Gastkonto. Pro Rolle Importstatus, Katalogreferenz,
+ersten Ladeaufruf und Weltfreigabe sichern. Erst der vollständige
+Speichern-/Steam-Neustart-/Fortsetzen-Ablauf mit zwei Konten und anschließend
+geprüfter Rücksicherung erfüllt die E4-Abnahme.

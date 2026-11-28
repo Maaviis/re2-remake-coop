@@ -1,0 +1,266 @@
+{
+  "schema": 1,
+  "date": "2026-11-28",
+  "evidence_level": "E3",
+  "scope": "single authenticated Steam account; real RE2 native import/catalog/load; synthetic account envelope A/B/A-prime",
+  "tested_product_package_commit": "873368c4b5c875bd4d48e3adb6417225d1eed0d2",
+  "steam_zip": {
+    "files": 121,
+    "sha256": "5bfe28dbfa0c1e29563856e7ee96790d154a31a76a69fada26d93f285a0bc3ae"
+  },
+  "game_build": 11636119,
+  "tdb": 70,
+  "reframework_commit": "d1461375aee4ec3f313170f8eaad12064eb542d9",
+  "offline_helper_source_commit": "91a2be8235b5f096d226043f1c6da91d0f94583d",
+  "offline_helper_sha256": "e12033bb7b3eb7f62318619fedacab9d1b90afde56445c3163f72a63fa70695a",
+  "driver": {
+    "real_steam_accounts": 1,
+    "native_role": "H",
+    "modeled_guest_lobby_and_common_start": true,
+    "production_controller_source_verified_against_zip": true,
+    "native_and_lua_components_from_zip": true,
+    "controller_runs_in_private_python_supervisor": true,
+    "automatic_packaged_bridge_loop": false,
+    "ordinary_steam_restart_and_new_lobby": false,
+    "requested_native_save": false,
+    "paired_campaign_release": false
+  },
+  "cases": {
+    "control": {
+      "native_import": {
+        "phase": "ready",
+        "completed_files": 3,
+        "native_result": 1,
+        "blocked_writes": 0
+      },
+      "catalog_observation": {
+        "access": true,
+        "busy": false,
+        "detail_present": true,
+        "empty": false,
+        "error_busy": false,
+        "slot": 0
+      },
+      "load": {
+        "load_phase": "scene_loaded",
+        "load_error": "",
+        "allowed_load_calls": 1,
+        "denied_loads": 0
+      },
+      "pre_mount_scenario_catalog": {
+        "distinct_samples": 2,
+        "refreshed": true,
+        "scenario_count": 0
+      },
+      "recovery": {
+        "original_profile_and_cache": {
+          "original_backup_unchanged": true,
+          "original_profile_restored": true,
+          "cache_restored": true
+        },
+        "owned_workspace_directory_and_files_restored": true,
+        "original_selected_archive_unchanged": true,
+        "synthetic_generations_removed": true,
+        "controller_thread_ended": true,
+        "post_exit_cache_stable_seconds": 6
+      },
+      "audio": {
+        "volume_percent": 1,
+        "verified_sessions": 12,
+        "readback_verified": true,
+        "guard_exit": 0
+      },
+      "outcome": "native_world_loaded_and_held",
+      "world": {
+        "area": {
+          "area": 0,
+          "map": 174,
+          "scenario": 0
+        },
+        "difficulty": 1,
+        "finished": true,
+        "has_player": true,
+        "in_title": false,
+        "load_index": 0,
+        "loading": false,
+        "scenario": 0
+      },
+      "native_pause_held": true,
+      "postload_witness_schema": 4,
+      "distinct_frozen_clock_samples": 3,
+      "same_game_process_for_import_staging_load_and_pause": true
+    },
+    "foreign": {
+      "native_import": {
+        "phase": "ready",
+        "completed_files": 3,
+        "native_result": 1,
+        "blocked_writes": 0
+      },
+      "catalog_observation": {
+        "access": true,
+        "busy": false,
+        "detail_present": false,
+        "error_busy": false
+      },
+      "load": {
+        "load_phase": "idle",
+        "load_error": "",
+        "allowed_load_calls": 0,
+        "denied_loads": 0
+      },
+      "pre_mount_scenario_catalog": {
+        "distinct_samples": 2,
+        "refreshed": true,
+        "scenario_count": 0
+      },
+      "recovery": {
+        "original_profile_and_cache": {
+          "original_backup_unchanged": true,
+          "original_profile_restored": true,
+          "cache_restored": true
+        },
+        "owned_workspace_directory_and_files_restored": true,
+        "original_selected_archive_unchanged": true,
+        "synthetic_generations_removed": true,
+        "controller_thread_ended": true,
+        "post_exit_cache_stable_seconds": 6
+      },
+      "audio": {
+        "volume_percent": 1,
+        "verified_sessions": 12,
+        "readback_verified": true,
+        "guard_exit": 0
+      },
+      "outcome": "native_catalog_timeout_before_any_game_load",
+      "expected_negative_case": true,
+      "error": "Native checkpoint catalog failed: checkpoint_catalog_timeout",
+      "first_missing_transition": "completed native import -> usable native slot-0 catalog reference",
+      "observed_native_call": "app.ropeway.gamemastering.SaveDataManager.getSaveFileDetail(1, 0)",
+      "observed_native_return": null,
+      "receipt_excerpt": [
+        "checkpoint_import: phase=ready file_index=3 native_result=1 blocked_calls=0",
+        "catalog observation: access=true busy=false detail_present=false error_busy=false",
+        "checkpoint_catalog: phase=failed reason=checkpoint_catalog_timeout",
+        "load_phase=idle allowed_load_calls=0 denied_loads=0"
+      ]
+    },
+    "adapted": {
+      "native_import": {
+        "phase": "ready",
+        "completed_files": 3,
+        "native_result": 1,
+        "blocked_writes": 0
+      },
+      "catalog_observation": {
+        "access": true,
+        "busy": false,
+        "detail_present": true,
+        "empty": false,
+        "error_busy": false,
+        "slot": 0
+      },
+      "load": {
+        "load_phase": "scene_loaded",
+        "load_error": "",
+        "allowed_load_calls": 1,
+        "denied_loads": 0
+      },
+      "pre_mount_scenario_catalog": {
+        "distinct_samples": 2,
+        "refreshed": true,
+        "scenario_count": 0
+      },
+      "recovery": {
+        "original_profile_and_cache": {
+          "original_backup_unchanged": true,
+          "original_profile_restored": true,
+          "cache_restored": true
+        },
+        "owned_workspace_directory_and_files_restored": true,
+        "original_selected_archive_unchanged": true,
+        "synthetic_generations_removed": true,
+        "controller_thread_ended": true,
+        "post_exit_cache_stable_seconds": 6
+      },
+      "audio": {
+        "volume_percent": 1,
+        "verified_sessions": 12,
+        "readback_verified": true,
+        "guard_exit": 0
+      },
+      "outcome": "native_world_loaded_and_held",
+      "world": {
+        "area": {
+          "area": 0,
+          "map": 174,
+          "scenario": 0
+        },
+        "difficulty": 1,
+        "finished": true,
+        "has_player": true,
+        "in_title": false,
+        "load_index": 0,
+        "loading": false,
+        "scenario": 0
+      },
+      "native_pause_held": true,
+      "postload_witness_schema": 4,
+      "distinct_frozen_clock_samples": 3,
+      "same_game_process_for_import_staging_load_and_pause": true,
+      "synthetic_foreign_source_unchanged_during_native_run": true,
+      "modeled_lobby_selected_local_derived_digest": true,
+      "production_source_to_variant_mapping_implemented": false,
+      "derived_input_bytes_equal_original_native_checkpoint": true
+    }
+  },
+  "independent_crypto_reference": {
+    "evidence_level": "E2",
+    "scope": "independent C# comparison for the deterministic synthetic envelope used in native case B",
+    "upstream_commit": "d9956be69ba353bf28b319cfdd31437eef75c525",
+    "target_account": "synthetic 1",
+    "files": [
+      {
+        "file": "data000.bin",
+        "bytes": 651056,
+        "python_matches_independent_csharp_for_foreign_envelope": true,
+        "transformed_sha256": "b3baf4219d887ad297ab3a5b79cc98d988e1b7da9953359c9ab50454c64dc15a"
+      },
+      {
+        "file": "data021Slot.bin",
+        "bytes": 240,
+        "python_matches_independent_csharp_for_foreign_envelope": true,
+        "transformed_sha256": "e575323bbbb42499f43283f1ffda03814853a83e1ca3b49edd05eae95731d50b"
+      },
+      {
+        "file": "data00-1.bin",
+        "bytes": 7564,
+        "python_matches_independent_csharp_for_foreign_envelope": true,
+        "transformed_sha256": "b96d01dad4a1e331914d572ac761c69912a2bed4be345a3adc1740ccd13ec8d9"
+      }
+    ]
+  },
+  "prelaunch_setup_corrections": [
+    {
+      "stage": "temporary escrow selftest",
+      "issue": "Windows PowerShell module path inherited from another PowerShell version",
+      "resolved_before_game": true
+    },
+    {
+      "stage": "first control preparation",
+      "issue": "full SDDL string comparison did not verify the disposable directory",
+      "game_started": false,
+      "original_profile_cache_and_workspace_restored": true,
+      "resolution": "explicit owner/access descriptor copy and semantic verification; native private ACL and interrupted-directory selftests passed"
+    }
+  ],
+  "all_owned_game_instances_exited": true,
+  "limits": [
+    "The source payload was created by this same account; only its account envelope was synthetically changed.",
+    "The adapted run selected a derived digest in a modeled lobby; a shared canonical host source/local variant contract is not implemented.",
+    "No second Steam account, real guest archive transfer or paired release was tested.",
+    "The targeted product package was 873368c; this is not E3 approval of main 382a7f9 or the PR 182 CI artifact.",
+    "The first missing native transition is catalog readiness after completed import, not a denied native load.",
+    "Title-only preparation receipts can retire after successful world entry; the positive cases are verified through the load and held-world witnesses."
+  ]
+}
