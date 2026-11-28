@@ -15,10 +15,13 @@ end
 local function intercept(skip, resume, movie)
     sdk.hook(skip, function(args)
         if not armed then return original end
-        local scope = campaign.read_release()
-        if not scope or scope.role ~= 'G' or not scope.release_id or not campaign.peer_matches(scope) then
-            return original
+        local guest
+        if campaign.local_guest_start then guest = campaign.local_guest_start() end
+        if guest == nil then
+            local scope = campaign.read_release()
+            guest = scope and scope.role == 'G' and scope.release_id and campaign.peer_matches(scope)
         end
+        if not guest then return original end
         local manager = sdk.to_managed_object(args[2])
         if not manager or (movie and manager:get_field('_IsOpenPauseUI') ~= true) then return original end
         -- RE2 has already accepted a dialog choice. Use the ordinary resume command

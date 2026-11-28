@@ -113,6 +113,21 @@ function M.peer_matches(scope)
         and peer.revision == scope.revision and peer.snapshot_epoch == scope.snapshot_epoch
 end
 
+-- RE2 can open the intro's native pause menu before it creates the local
+-- player. The already admitted local start owns that menu until its role is
+-- retired. A pose or a remote receipt cannot confer that ownership.
+function M.owns_guest_start(guard, loader, request_id, prepared)
+    if not guard.local_mode then return nil end
+    local binding = guard.local_binding
+    local scope = prepared and prepared.new_game and prepared.scope
+    return guard.active == true and binding ~= nil and binding.local_role == 'G'
+        and scope ~= nil and scope.role == 'G' and scope.game_pid == binding.game_pid
+        and scope.session_id == binding.session_id and scope.membership ~= nil
+        and scope.membership.revision == binding.revision
+        and token(request_id,32) and loader.request_id == request_id
+        and (loader.phase == 'loading' or loader.phase == 'scene_loaded')
+end
+
 function M.scene_address()
     local manager = sdk.get_native_singleton('via.SceneManager')
     local scene_type = sdk.find_type_definition('via.SceneManager')

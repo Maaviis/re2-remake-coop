@@ -55,6 +55,11 @@ add_observation('re2_coop.world_item_state', nil, 'native_world_item_placements'
 local cached_lobby, cached_peer, cached_peer_release
 local consumed_attempts = {}
 local last_policy, last_report, last_command, prepared_load
+if area_ok then
+    area_module.local_guest_start = function()
+        return area_module.owns_guest_start(guard,loader,last_policy,prepared_load)
+    end
+end
 local staged_load
 local staged_load_age = 20
 local command_error = ''

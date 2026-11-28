@@ -566,6 +566,8 @@ now=now+1;callback();assert(cp_admissions==1,'checkpoint load repeated')
 print('Schema 5: fresh receipt staging, nonce pinning, loss, paired permit and explicit checkpoint load passed (E2)')
 
 guard.local_mode,guard.campaign_mode,guard.policy=true,false,nil
+local menu_policy=package.loaded['re2_coop.campaign_pose_scope']
+menu_policy.owns_guest_start=dofile('reframework/autorun/re2_coop/campaign_pose_scope.lua').owns_guest_start
 binding.runtime,binding.campaign_namespace,mount_ready=false,nil,nil
 binding.local_role,binding.revision,binding.session_id='G',20,'lobby'
 guard.local_binding,guard.allowed_load_calls=binding,0
@@ -583,7 +585,11 @@ assert(not report.runtime_protection and not report.checkpoint_supported and rep
 submit('local-slot',4,false)
 assert(report.command_error=='local_new_game_required' and guard.policy==nil)
 prepare_new(string.rep('c',32),string.rep('1',32));callback();assert(report.staged_load)
+assert(not menu_policy.local_guest_start(),'staging alone must not own guest input')
 grant(command.id,true);callback();assert(report.command_error=='' and fresh_calls==2)
+callback()
+assert(menu_policy.local_guest_start(),'the admitted guest intro must own its menu before world release')
 protected=false;now=now+1;callback()
 assert(report.local_role=='G' and report.protection_active and not report.protection and not report.new_game_supported,
     'guest policy is retained, but a missing connection must not authorize a start')
+assert(menu_policy.local_guest_start(),'a heartbeat gap during the same guest intro cannot enable skip')

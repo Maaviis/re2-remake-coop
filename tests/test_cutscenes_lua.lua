@@ -294,6 +294,30 @@ local function consumer_transition(role, host_skipped)
     assert(movie_skip(),'a movie request outside the pause UI belongs to the engine')
     if role=='G' then
         movie_fields._IsOpenPauseUI=true
+        local policy=require('re2_coop.campaign_pose_scope')
+        local binding={local_role='G',session_id=session,game_pid=local_pid,revision=1}
+        local state={active=true,local_mode=true,local_binding=binding}
+        local loader={phase='loading',request_id=request}
+        local selection={new_game={},scope={role='G',session_id=session,game_pid=local_pid,membership={revision=1}}}
+        policy.local_guest_start=function()
+            return policy.owns_guest_start(state,loader,request,selection)
+        end
+        files['re2_coop_save_guard.json']=nil
+        assert(not movie_skip(),'a guest in the intro cannot skip before the world receipt exists')
+        local skipped=false
+        invoke(event_manager,'skipEventPauseUI',camera,function() skipped=true end)
+        assert(not skipped,'early camera intro obeys the same native guest role')
+        loader.phase='scene_loaded'
+        files['re2_coop_native_peer.json']=nil
+        assert(not movie_skip(),'a receipt gap cannot grant skip authority to an active guest')
+        state.local_binding=nil
+        assert(movie_skip(),'retiring the guest must restore normal native menus')
+        state.local_binding=binding
+        selection.scope.session_id='other'
+        assert(movie_skip(),'another start must not inherit the old role')
+        policy.local_guest_start=nil
+        files['re2_coop_native_peer.json']=membership
+        files['re2_coop_save_guard.json']=guard
         files['re2_coop_cutscene_peer.json']=nil
         assert(not movie_skip(),'guest input policy does not need a scene receipt')
         membership.snapshot_epoch=string.rep('d',16)
