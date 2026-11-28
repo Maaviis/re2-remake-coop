@@ -27,7 +27,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 import base64
+from hashlib import sha256
+import re
 import struct
+from types import MappingProxyType
 
 MASK = 0xffffffff
 
@@ -104,5 +107,41 @@ class HeaderCipher:
         out[16:48] = self.transform(changed, False)
         struct.pack_into('<I', out, len(out)-4, murmur(out[:-4]))
         decoded, actual = self.inspect(out)
-        assert actual == target and decoded[:8] + decoded[12:] == header[:8] + header[12:]
+        if actual != target or decoded[:8] + decoded[12:] != header[:8] + header[12:]:
+            raise ValueError('account_conversion_mismatch')
         return bytes(out)
+
+    def resign_save_set_in_memory(self, files, *, slot, target, expected_hashes):
+        """Derive one complete native file set without publishing or writing it.
+
+        expected_hashes must come from the separately verified source selection.
+        Equal owners do not prove that files share a save generation. This checks
+        the envelope only; it neither validates game payloads nor admits a load.
+        """
+        if type(slot) is not int or not 0 <= slot <= 20:
+            raise ValueError('invalid_save_set_slot')
+        if type(target) is not int or not 0 < target <= MASK:
+            raise ValueError('invalid_target_account')
+        names = ('data000.bin' if slot == 0 else f'data{slot:03d}Slot.bin',
+                 'data021Slot.bin', 'data00-1.bin')
+        if not isinstance(files, dict) or set(files) != set(names):
+            raise ValueError('invalid_save_set_files')
+        if not isinstance(expected_hashes, dict) or set(expected_hashes) != set(names):
+            raise ValueError('invalid_save_set_hashes')
+        hashes = dict(expected_hashes)
+        if any(not isinstance(h, str) or not re.fullmatch('[0-9a-f]{64}', h) for h in hashes.values()):
+            raise ValueError('invalid_save_set_hashes')
+        source = {}
+        for name in names:
+            raw = files[name]
+            if type(raw) not in (bytes, bytearray) or not 0 < len(raw) <= 32 * 1024 * 1024:
+                raise ValueError('invalid_save_set_bytes')
+            source[name] = bytes(raw)
+        owners = set()
+        for name, raw in source.items():
+            if sha256(raw).hexdigest() != hashes[name]:
+                raise ValueError('source_hash_mismatch')
+            owners.add(self.inspect(raw)[1])
+        if len(owners) != 1 or 0 in owners:
+            raise ValueError('inconsistent_source_account')
+        return MappingProxyType({name: self.resign_in_memory(raw, target) for name, raw in source.items()})
