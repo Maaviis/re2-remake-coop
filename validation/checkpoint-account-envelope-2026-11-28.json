@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "evidence_level": "E2",
+  "scope": "offline account envelope investigation on archived E3-native files",
+  "developer_module_sha256": "e12033bb7b3eb7f62318619fedacab9d1b90afde56445c3163f72a63fa70695a",
+  "public_fixture_header_decryption_and_encryption_match": true,
+  "murmur_reference_vectors_pass": true,
+  "profile_app_id": "883710",
+  "files": [
+    {
+      "file": "data000.bin",
+      "bytes": 651056,
+      "owner_matches_private_profile": true,
+      "source_signature_valid": true,
+      "same_owner_byte_identical": true,
+      "synthetic_other_owner_roundtrip_byte_identical": true,
+      "changes_limited_to_account_cipher_block_and_signature": true,
+      "corrupted_source_rejected": true,
+      "source_unchanged": true
+    },
+    {
+      "file": "data021Slot.bin",
+      "bytes": 240,
+      "owner_matches_private_profile": true,
+      "source_signature_valid": true,
+      "same_owner_byte_identical": true,
+      "synthetic_other_owner_roundtrip_byte_identical": true,
+      "changes_limited_to_account_cipher_block_and_signature": true,
+      "corrupted_source_rejected": true,
+      "source_unchanged": true
+    },
+    {
+      "file": "data00-1.bin",
+      "bytes": 7564,
+      "owner_matches_private_profile": true,
+      "source_signature_valid": true,
+      "same_owner_byte_identical": true,
+      "synthetic_other_owner_roundtrip_byte_identical": true,
+      "changes_limited_to_account_cipher_block_and_signature": true,
+      "corrupted_source_rejected": true,
+      "source_unchanged": true
+    }
+  ],
+  "save_files_written": 0,
+  "game_started": false,
+  "actual_second_account_used": false,
+  "native_foreign_account_rejection_observed": false,
+  "limits": [
+    "This proves an account field and deterministic envelope transformation, not native acceptance or rejection.",
+    "Only a synthetic alternate account number was used in memory; no Steam identity was changed.",
+    "No production protocol or manifest, protected workspace, Steam cache or installation was modified."
+  ],
+  "date": "2026-11-28",
+  "base_main": "382a7f9f38e01769d952a1a6ea6d79549e57744d",
+  "developer_module": "tools/checkpoint_account_format.py",
+  "native_sample_origin": {
+    "source_commit": "4adde3f7bd9516762f6e3ebc5fada4a3bb823077",
+    "build": 11636119,
+    "tdb": 70,
+    "evidence": "validation/native-host-checkpoint-roundtrip-2026-11-25.json",
+    "all_three_hashes_match": "validation/native-checkpoint-workspace-2026-11-26.json"
+  },
+  "upstream": {
+    "repository": "mi5hmash/AutostrongSharp",
+    "commit": "d9956be69ba353bf28b319cfdd31437eef75c525",
+    "license": "MIT",
+    "profile_git_blob": "fefc185d097eef4dbf7a9b907a8958c5294567da",
+    "encrypted_fixture_git_blob": "e17978a5181c8368547b0df6bcabdcc3d0b99f41",
+    "decrypted_fixture_git_blob": "f717e2003ba8c2c6a0c1f8dd21d4fbe4ca87973a"
+  },
+  "independent_reference": {
+    "implementation": "unmodified upstream C# Header, DataHeader, File and Deencryptor classes",
+    "dotnet_sdk": "9.0.302",
+    "nuget_packages": 0,
+    "bytes": 212,
+    "target_account": "synthetic 1911",
+    "sha256": "a5a1dacd0c5eb2321e63823eeccbd6aca4a43d756fd2d6323b92726b3b0e7252",
+    "python_output_byte_identical": true
+  },
+  "targeted_tests": {
+    "command": "PYTHONPATH=bridge python -m unittest tests.test_checkpoint_account_format tests.test_checkpoint_workspace tests.test_guest_checkpoint_archive -q",
+    "passed": 35,
+    "new_format_cases": 11
+  },
+  "setup_failures": [
+    {
+      "attempt": "initial standalone .NET build",
+      "reason": "default CLI first-use home was not writable in sandbox",
+      "resolution": "task-local DOTNET_CLI_HOME and package directory; cleared NuGet sources; build succeeded"
+    },
+    {
+      "attempt": "initial direct invocation of existing bridge test modules",
+      "reason": "bridge import path was missing",
+      "resolution": "rerun with PYTHONPATH=bridge; all 35 tests passed"
+    }
+  ]
+}
