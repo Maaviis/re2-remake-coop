@@ -107,6 +107,19 @@ local function resource_model(holder, suffix)
     if part and part == file and part:sub(1,4) == folder:sub(1,4) then return part end
 end
 
+local last_head
+local function native_head(manager)
+    local condition = manager:call("get_CurrentPlayerCondition")
+    local joint = condition and condition:call("get_HeadJoint")
+    local q = joint and joint:call("get_Rotation")
+    if q then return unit_rotation({q.x,q.y,q.z,q.w}) end
+end
+
+local function same_head(a,b)
+    if not a or not b then return a == b end
+    return math.abs(a[1]*b[1]+a[2]*b[2]+a[3]*b[3]+a[4]*b[4]) > rotation_threshold
+end
+
 local function native_body(manager)
     local condition = manager:call("get_CurrentPlayerCondition")
     local changer = condition and condition:call("get_CostumeChanger")
@@ -134,8 +147,11 @@ local function read_pose()
     local quaternion = { rotation.x, rotation.y, rotation.z, rotation.w }
     local unit = unit_rotation(quaternion)
     if unit == nil then return end
+    local head
     local motion_ok, motion = pcall(read_motion, player, context ~= nil)
     if context then
+        local ok_head, q = pcall(native_head, manager)
+        head = ok_head and q or nil
         local now = os.time()
         if body_at ~= now or body_attempt ~= context.attempt_id or body_scene ~= context.scene or body_player ~= context.player then
             local ok, id = pcall(native_body, manager)
@@ -148,13 +164,13 @@ local function read_pose()
         if not area_ok or not campaign.same_area(area, context.area) or not scene_ok or scene ~= context.scene
             or not current or current:get_address() ~= context.player then return end
     end
-    return xyz, quaternion, unit, motion_ok and motion or nil, context
+    return xyz, quaternion, unit, motion_ok and motion or nil, context, head
 end
 
 local function observe()
     if reframework:get_game_name() ~= "re2" then return end
     local now = os.time()
-    local xyz, quaternion, unit, motion, context = read_pose()
+    local xyz, quaternion, unit, motion, context, head = read_pose()
     local attempt, area = context and context.attempt_id, context and context.area
     local available = xyz ~= nil
     if not available and last_available == false then return end
@@ -168,7 +184,7 @@ local function observe()
                 and campaign.same_area(area, last_campaign_context.area))
         if same_context
             and dx * dx + dy * dy + dz * dz < 0.0001 and math.abs(dot) > rotation_threshold
-            and motion_key(motion) == last_motion then return end
+            and same_head(head,last_head) and motion_key(motion) == last_motion then return end
     end
 
     local sample = {
@@ -183,6 +199,7 @@ local function observe()
         rotation = quaternion,
         motion = motion,
         body_model = context and sampled_body,
+        head_rotation = head,
         campaign_attempt_id = attempt,
         campaign_area = area,
         campaign_local_context = context and {request_id = context.request_id,
@@ -196,6 +213,7 @@ local function observe()
         last_campaign_context, waiting_for_area = context, false
     end
     last_position, last_rotation = xyz, unit
+    last_head = head
     last_motion = motion_key(motion)
     last_available, last_observed_at = available, now
     sequence = sample.sequence

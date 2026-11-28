@@ -82,7 +82,10 @@ local function fixture(scenario, preview)
         if name=='get_MeshReady' or name=='get_MaterialReady' or name=='get_SkinningMesh' then return f.ready end
         assert(name=='setMesh(via.render.MeshResourceHolder)' or name=='set_Material(via.render.MeshMaterialResourceHolder)')
     end}
-    local head_joint = {get_address=function() return 80 end}
+    local head_joint = {get_address=function() return 80 end,call=function(_, method, q)
+        assert(method=='set_Rotation')
+        f.head_rotation=q
+    end}
     local transform = {
         get_address=function() return 31 end,
         call=function(_, name, value)
@@ -216,6 +219,21 @@ do
     f.pose.body_model='pl1001'
     f.update('G')
     assert(f.paths[7]:find('/pl0001/pl0001.mesh', 1, true), 'foreign character asset was bound')
+end
+
+do
+    local f=fixture(0,false)
+    f.pose.head_rotation={0,0,0,1}
+    for _=1,5 do f.update() end
+    assert(f.head_rotation and f.head_rotation.w==1)
+    f.clock=f.clock+0.1
+    f.pose.observer_sequence=2
+    f.pose.head_rotation={0,1,0,0}
+    f.update()
+    f.clock=f.clock+0.05
+    f.instance:advance()
+    assert(f.head_rotation.y>0 and f.head_rotation.y<1 and f.rotation.w==1,
+        'observed head rotation must blend independently of the stationary body')
 end
 
 for scenario=0,3 do

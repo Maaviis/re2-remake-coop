@@ -35,6 +35,22 @@ def running_server(protocol_version=0):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_head_rotation_requires_campaign_scope_and_a_finite_unit_quaternion(self):
+        sample = {**SAMPLE, "available": True, "observed_at": 100, "campaign_attempt_id": "a" * 32,
+                  "campaign_area": {"scenario": 1, "map": 112, "area": 5}, "head_rotation": [0, .6, 0, .8]}
+        with patch.object(Path, "read_text", return_value=json.dumps(sample)):
+            self.assertEqual(read_sample("observer.json")["head_rotation"], [0, .6, 0, .8])
+        for rotation in ([0, 0, 0, 0], [0, 0, 0, 2], [0, True, 0, 1], [0, 0, 1],
+                         [0, float("nan"), 0, 1], [0, float("inf"), 0, 1]):
+            with self.subTest(rotation=rotation), patch.object(Path, "read_text",
+                    return_value=json.dumps({**sample, "head_rotation": rotation})):
+                with self.assertRaisesRegex(ValueError, "head rotation"):
+                    read_sample("observer.json")
+        sample.pop("campaign_area")
+        with patch.object(Path, "read_text", return_value=json.dumps(sample)):
+            with self.assertRaisesRegex(ValueError, "head rotation"):
+                read_sample("observer.json")
+
     def test_campaign_scope_is_validated_only_on_a_present_pose(self):
         sample = {**SAMPLE, "available": True, "observed_at": 100, "campaign_attempt_id": "a" * 32}
         with patch.object(Path, "read_text", return_value=json.dumps(sample)):

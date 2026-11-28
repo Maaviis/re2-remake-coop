@@ -137,6 +137,41 @@ class SteamPoseTests(unittest.TestCase):
         self.assertEqual(self.host.state.state["players"]["leon"]["position"], [1, 2, 3])
         self.assertEqual(self.host.state.state["players"]["claire"]["position"], [4, 5, 6])
 
+    def test_head_rotation_survives_wire_in_both_roles_and_clears_on_expiry(self):
+        from guest_pose import _pose
+        from protocol import v1
+
+        scoped = {**sample(1, [1, 2, 3]), "campaign_attempt_id": "a" * 32,
+                  "campaign_area": {"scenario": 1, "map": 112, "area": 5}, "head_rotation": [0, .6, 0, .8]}
+        def wire(message):
+            return v1.decode(v1.encode(message, steam_pose=True), steam_pose=True)
+        self.assertTrue(self.guest.receive(wire(self.host.local(scoped, now=100))))
+        remote = {**scoped, "head_rotation": [0, -.6, 0, .8]}
+        event = self.host.receive(wire(self.guest_proposal(remote)), now=100)
+        self.assertTrue(self.guest.receive(wire(event)))
+        for player, expected in (("leon", [0, .6, 0, .8]), ("claire", [0, -.6, 0, .8])):
+            self.assertEqual(_pose(self.guest.replica.state["players"][player])["head_rotation"], expected)
+        for invalid in ([0, 0, 0, 2], [0, False, 0, 1], [0, 0, 0, 0]):
+            proposal = self.guest_proposal({**remote, "sequence": 2, "head_rotation": invalid})
+            self.assertIsNone(self.host.receive(wire(proposal), now=100))
+        unscoped = dict(remote, sequence=2)
+        unscoped.pop("campaign_area")
+        unscoped_proposal = self.guest_proposal(unscoped)
+        self.assertNotIn("head_rotation", unscoped_proposal["value"])
+        unscoped_proposal["value"]["head_rotation"] = [0, 0, 0, 1]
+        self.assertIsNone(self.host.receive(wire(unscoped_proposal), now=100))
+        absent = {**sample(2, None), "rotation": None, "head_rotation": [0, 0, 0, 1]}
+        absent_proposal = self.guest_proposal(absent)
+        absent_proposal["value"]["head_rotation"] = [0, 0, 0, 1]
+        self.assertIsNone(self.host.receive(wire(absent_proposal), now=100))
+        with patch("steam_pose_bridge.time.monotonic", return_value=float("inf")):
+            expired = self.host.expire_poses()
+        for event in expired:
+            self.assertTrue(self.guest.receive(wire(event)))
+        self.assertEqual(len(expired), 2)
+        for player in ("leon", "claire"):
+            self.assertNotIn("head_rotation", self.guest.replica.state["players"][player])
+
     def test_campaign_pose_tag_survives_both_directions_but_never_absence(self):
         from guest_pose import _pose
 

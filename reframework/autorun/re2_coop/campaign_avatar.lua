@@ -153,6 +153,15 @@ local function place(transform, pose, unchanged)
     return matches_transform(transform, p, q)
 end
 
+local function interpolate_rotation(a,b,fraction)
+    local sign = (a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w) < 0 and -1 or 1
+    local weight = fraction * sign
+    local x,y,z,w = a.x*(1-fraction)+b.x*weight, a.y*(1-fraction)+b.y*weight,
+        a.z*(1-fraction)+b.z*weight, a.w*(1-fraction)+b.w*weight
+    local length = math.sqrt(x*x + y*y + z*z + w*w)
+    return {x=x/length,y=y/length,z=z/length,w=w/length}
+end
+
 local function render_pose(track, now)
     if not track.from then return track.target end
     local fraction = (now - track.at) / track.duration
@@ -162,28 +171,33 @@ local function render_pose(track, now)
     end
     local a, b = track.from.origin, track.target.origin
     local p = {x=a.x+(b.x-a.x)*fraction, y=a.y+(b.y-a.y)*fraction, z=a.z+(b.z-a.z)*fraction}
-    a, b = track.from.rotation, track.target.rotation
-    local sign = (a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w) < 0 and -1 or 1
-    local weight = fraction * sign
-    local x,y,z,w = a.x*(1-fraction)+b.x*weight, a.y*(1-fraction)+b.y*weight,
-        a.z*(1-fraction)+b.z*weight, a.w*(1-fraction)+b.w*weight
-    local length = math.sqrt(x*x + y*y + z*z + w*w)
-    return {origin=p, rotation={x=x/length,y=y/length,z=z/length,w=w/length}}
+    local head = track.target.head
+    if head and track.from.head then head=interpolate_rotation(track.from.head, head, fraction) end
+    return {origin=p, rotation=interpolate_rotation(track.from.rotation,track.target.rotation,fraction), head=head}
 end
 
 local function track_pose(track, pose, now)
     local run, sequence = pose.observer_run_id, pose.observer_sequence
     if track and track.run == run and sequence <= track.sequence then return track end
     local p, q = pose.origin, pose.rotation
+    local raw, head = pose.head_rotation
+    if raw and finite(raw[1]) and finite(raw[2]) and finite(raw[3]) and finite(raw[4]) then
+        local norm=math.sqrt(raw[1]^2+raw[2]^2+raw[3]^2+raw[4]^2)
+        if norm >= 0.99 and norm <= 1.01 then
+            head={x=raw[1]/norm,y=raw[2]/norm,z=raw[3]/norm,w=raw[4]/norm}
+        end
+    end
     if track and track.run == run then
         local origin, rotation = track.target.origin, track.target.rotation
-        if origin.x == p.x and origin.y == p.y and origin.z == p.z
+        local old = track.target.head
+        local same_head = old==head or (old and head and old.x==head.x and old.y==head.y and old.z==head.z and old.w==head.w)
+        if same_head and origin.x == p.x and origin.y == p.y and origin.z == p.z
             and rotation.x == q.x and rotation.y == q.y and rotation.z == q.z and rotation.w == q.w then
             track.sequence, track.last_sample_at = sequence, now
             return track
         end
     end
-    local target = {origin={x=p.x,y=p.y,z=p.z}, rotation={x=q.x,y=q.y,z=q.z,w=q.w}}
+    local target = {head=head,origin={x=p.x,y=p.y,z=p.z}, rotation={x=q.x,y=q.y,z=q.z,w=q.w}}
     local next_pose = {target=target, run=run, sequence=sequence, at=now, last_sample_at=now}
     if track and track.run == run then
         local interval = now-track.last_sample_at
@@ -395,21 +409,36 @@ function M.new(preview, clock)
         return true
     end
 
+    local function place_head(rendered)
+        if not rendered.head or state.head_unavailable then return end
+        local ok = pcall(function()
+            local joint=state.transform:call("getJointByName","head")
+            local q=rendered.head
+            if joint then joint:call("set_Rotation",Quaternion.new(q.w,q.x,q.y,q.z)) end
+        end)
+        state.head_unavailable=not ok
+    end
+
     local function apply_pose(pose, at)
         state.track = track_pose(state.track, pose, at)
         local rendered = render_pose(state.track, at)
         local placed = place(state.transform, rendered, rendered == state.placed)
         state.placed = placed and rendered or nil
+        if placed then place_head(rendered) end
         visible(placed)
         return placed
     end
 
     function self:advance()
-        if not (state and state.showing and state.track and state.track.from) then return end
-        if not (sdk.is_managed_object(state.object) and place(state.transform, render_pose(state.track, clock()))) then
+        if not (state and state.showing and state.track) then return end
+        if not state.track.from and not state.track.target.head then return end
+        local moving = state.track.from ~= nil
+        local rendered = render_pose(state.track, clock())
+        if not sdk.is_managed_object(state.object) or (moving and not place(state.transform,rendered)) then
             self:clear()
             return false
         end
+        place_head(rendered)
     end
 
     function self:update(player, pose, viewer_role)

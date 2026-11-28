@@ -46,7 +46,12 @@ local function new_observer()
             local base="natives/stm/SectionRoot/Character/Player/pl1000/pl1010/pl1010"
             local mesh=obj({getMesh=obj({get_ResourcePath=base..".mesh.2109108288"}),
                             get_Material=obj({get_ResourcePath=base..".mdf2.21"})})
-            return obj({get_CostumeChanger=obj({get_Body=mesh})})
+            local head={call=function(_,name)
+                assert(name=='get_Rotation')
+                if fixture.head_error then error('head joint not ready') end
+                return fixture.head_rotation
+            end}
+            return obj({get_CostumeChanger=obj({get_Body=mesh}),get_HeadJoint=head})
         end
         assert(method == "get_CurrentPlayer")
         if fixture.loaded then return player end
@@ -155,6 +160,32 @@ do
 end
 
 local cases = {
+    {"publishes scoped head-only movement and isolates a missing native head", function()
+        local f=new_observer()
+        local request, epoch, attempt, run=string.rep('a',32),string.rep('b',16),string.rep('c',32),string.rep('d',32)
+        f.native_area={scenario=1,map=112,area=5}
+        f.guard={schema=1,at=100,active=true,protection_active=true,in_title=false,load_phase='scene_loaded',
+            load_error='',policy_id=request,load_request_id=request,guard_run_id='guard',
+            protection={game_pid=123,run_id=run},load_hold={schema=1,scope='prepared_load_native_pause',
+                observed_at=100,phase='released',native_phase='released',load_request_id=request,pause_id=request,
+                guard_run_id='guard',campaign={session_id='session',game_pid=123,role='G',revision=7,
+                    snapshot_epoch=epoch,attempt_id=attempt,scenario=1,protection_run_id=run,local_player='10',local_scene='20'}}}
+        f.peer={schema=1,at=100,game_pid=123,role='G',revision=7,snapshot_epoch=epoch}
+        f.head_rotation={x=0,y=0,z=0,w=2}
+        sample(f);assert(f.written[1].head_rotation[4]==1,'native head rotation must be normalized')
+        f.head_rotation={x=0,y=1.2,z=0,w=1.6}
+        sample(f)
+        assert(#f.written==2 and math.abs(f.written[2].head_rotation[2]-.6)<.00001,
+            'head-only movement was suppressed with the stationary root')
+        f.head_rotation={x=0,y=-.6,z=0,w=-.8}
+        sample(f);assert(#f.written==2,'equivalent head quaternion restarted observation')
+        f.head_error=true;sample(f)
+        assert(f.written[3].available and f.written[3].head_rotation==nil,'a missing head invalidated the body pose')
+        f.head_error=false;f.head_rotation={x=0,y=0,z=0,w=0};sample(f)
+        assert(#f.written==3,'an invalid head created redundant samples')
+        f.guard=nil;sample(f)
+        assert(f.written[4].available==false and f.written[4].head_rotation==nil,'head survived scope loss')
+    end},
     {"publishes an attempt only in its released scene and withdraws it on departure", function()
         local fixture = new_observer()
         local id, native_epoch, attempt, run = string.rep("a", 32), string.rep("b", 16),
