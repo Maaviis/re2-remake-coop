@@ -606,11 +606,13 @@ class LobbyFiles:
                 campaign_start_supported=False, campaign_start_ready=False, campaign_setup=None,
                 campaign_setup_status=None, campaign_setup_error=None, campaign_peer_supported=None, new_game_supported=False,
                 direct_campaign_available=False, direct_campaign_prepared=False, bridge_stopped=False,
-                guest_preparation=None, checkpoint_status=None):
+                guest_preparation=None, checkpoint_status=None, local_saves=False):
         value = {"schema": 1, "role": role.decode("ascii"), "connected": connected,
                  "lobby": message, "error": self.error, "catalog": catalog}
         if self.source_commit:
             value["source_commit"] = self.source_commit
+        if local_saves:
+            value["local_saves"] = True
         if bridge_stopped:
             value["bridge_stopped"] = True
         if self.last_link_loss:

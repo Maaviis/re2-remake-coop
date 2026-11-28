@@ -14,7 +14,7 @@ from session_replay import SceneRecorder
 
 from guest_equipment_link import GuestEquipmentLink, MAGIC as EQUIPMENT_MAGIC
 from guest_pose import FLOAT32_MAX, PoseFile, validate_player_id
-from campaign_setup import steam_save_from_local
+from campaign_setup import LocalHostSaveSession, steam_save_from_local
 from checkpoint_archive_link import CheckpointArchiveLink
 from lobby_sync import LobbyFiles, LobbyGuest, LobbyHost, checkpoint_scope, remove_status_file, write_json
 from load_preflight import CHECK_INTERVAL, NativeSaveSource, read_staged_load
@@ -77,6 +77,7 @@ class CutsceneLink:
         self.pid, self.role = pid, role.decode()
         self.scope = self.pending = self.peer = self.last_view = None
         self.live = False
+        self.local_run_id = None
         self.next_poll = 0
         self.history_scope = self.last_scene = None
         self.last_by_event = {}
@@ -171,6 +172,8 @@ class CutsceneLink:
             self.peer = None
         view = {"schema": 1, "game_pid": self.pid, "role": self.role, "attempt_id": self.scope["attempt_id"],
                 "at": self.peer[1] if self.peer else wall, "peer": self.peer[0] if self.peer else None}
+        if self.local_run_id is not None:
+            view["local_run_id"] = self.local_run_id
         # A buffered receive can predate a native epoch change. SteamPipe.send
         # verifies the epoch with the plugin before publishing a new Lua lease.
         new_lease = self.peer is not None and view != self.last_view
@@ -205,7 +208,8 @@ def _active_cutscene_guard(data, scope, stage_id, selection, binding):
             and guard.get("allowed_load_calls") == 0 and guard.get("denied_loads") == 0
             and guard.get("writes") in (None, {}) and state_digest(scope)[:32] == stage_id
             and guard.get("protection_active") is True and guard.get("protection") == binding
-            and guard.get("campaign_mount_ready") == binding["campaign_namespace"]
+            and (binding.get("local_role") == scope["role"] or (binding.get("campaign_namespace") is not None
+                 and guard.get("campaign_mount_ready") == binding["campaign_namespace"]))
             and guard.get("policy_id") == guard.get("load_request_id") == stage_id
             and guard.get("load_error") == "" and guard.get("command_error") == ""
             and guard.get("prepared_load") == {"scope": scope, "new_game": selection}
@@ -731,7 +735,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                lobby_enabled=False, save_catalog=None, load_source=None, automatic_role=False,
                stage_campaign=None, enable_campaign=None, campaign_setup_status=None,
                previous_command_id=None, last_link_loss=None, prepare_new_campaign=None,
-               exchange_checkpoint=None):
+               exchange_checkpoint=None, local_saves=False):
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     from readonly_save_control import read_active_guard
@@ -910,12 +914,13 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
             return guest_failure
         if steam_status() != "joined" or transport.membership_revision() != steam_membership["revision"]:
             return "bridge_unavailable"
-        foreground = transport.preparation_window_active()
-        if foreground is not True:
-            return "guest_window" if foreground is False else "bridge_unavailable"
-        cloud = transport.cloud_status()
-        if cloud not in ("cloud-account-disabled", "cloud-app-disabled"):
-            return "cloud_enabled" if cloud == "cloud-enabled" else "cloud_unavailable"
+        if not local_saves:
+            foreground = transport.preparation_window_active()
+            if foreground is not True:
+                return "guest_window" if foreground is False else "bridge_unavailable"
+            cloud = transport.cloud_status()
+            if cloud not in ("cloud-account-disabled", "cloud-app-disabled"):
+                return "cloud_enabled" if cloud == "cloud-enabled" else "cloud_unavailable"
         guest_prepare_attempt = (scope, generation)
         lobby_files.error = None
         begin_direct()
@@ -951,7 +956,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
         preparation_revision = None  # A running worker still owns its eventual result.
         direct_link = None
         if prepared_revision is not None:
-            revocations.add(load_source.campaign_binding['campaign_namespace'])
+            retire_binding(load_source)
             prepared_revision = None
             bind_source(None, None)
         stage_binding = cached_stage = campaign_request = new_game_in_progress = handled_campaign = None
@@ -960,6 +965,13 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
         if host:
             host.lobby.cancel_load_check()
         lobby_files.action_failed(ValueError(reason))
+
+    def retire_binding(source):
+        binding = source.campaign_binding
+        if local_saves:
+            LocalHostSaveSession.retire(data, binding)
+        else:
+            revocations.add(binding['campaign_namespace'])
 
     def revoke_outstanding():
         for token in tuple(revocations):
@@ -972,6 +984,13 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
 
     def validate_direct(source, revision):
         binding = source.campaign_binding
+        if local_saves:
+            if (not revision or binding.get('game_pid') != transport.game_pid
+                    or binding.get('local_role') != role.decode('ascii')
+                    or transport.membership_revision() != revision
+                    or transport.lobby_status() != ('owned' if host else 'joined')):
+                raise ValueError('Die lokale Kampagne gehört nicht mehr zur Steam-Lobby.')
+            return
         directory = source.supplied_directory
         if (not revision or transport.membership_revision() != revision
                 or transport.lobby_status() != ('owned' if host else 'joined')
@@ -993,9 +1012,9 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
             except (OSError, ValueError):
                 pass
             else:
-                revocations.add(source.campaign_binding['campaign_namespace'])
+                retire_binding(source)
         if prepared_revision is not None:
-            revocations.add(load_source.campaign_binding['campaign_namespace'])
+            retire_binding(load_source)
         for retry in range(3):
             revoke_outstanding()
             if not revocations:
@@ -1024,11 +1043,16 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
         now = time.monotonic()
         if binding != stage_binding or now >= next_stage_check:
             stage_binding, cached_stage, next_stage_check = binding, None, now + CHECK_INTERVAL
-            stage = read_staged_load(data, message, role.decode("ascii"), lobby_files.game_pid, steam_membership)
+            stage = read_staged_load(data, message, role.decode("ascii"), lobby_files.game_pid, steam_membership,
+                                     **({"local_binding": source.campaign_binding} if local_saves else {}))
             if stage is not None:
                 try:
-                    if (transport.membership_revision() == steam_membership["revision"]
-                            and transport.cloud_status() in ("cloud-app-disabled", "cloud-account-disabled")
+                    if local_saves:
+                        from readonly_save_control import verify_steam_peer
+                        verify_steam_peer(transport, {"role": role.decode("ascii"), "membership": steam_membership})
+                        cached_stage = stage
+                    elif (transport.membership_revision() == steam_membership["revision"] and
+                            transport.cloud_status() in ("cloud-app-disabled", "cloud-account-disabled")
                             and storage_guard_active(source.supplied_directory)
                             and active_save_identity(transport, source.supplied_directory)
                             == active_save_identity(transport, source.directory)):
@@ -1099,7 +1123,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                     validate_direct(source, revision)
                 except (OSError, ValueError) as exc:
                     guest_failure = _guest_prepare_failure(exc)
-                    revocations.add(source.campaign_binding['campaign_namespace'])
+                    retire_binding(source)
                     revoke_outstanding()
                     lobby_files.action_failed(exc)
                 else:
@@ -1271,6 +1295,8 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                         transport.send(guest.lobby.ready_message(True, campaign_consent=True))
                         guest_ready_sent = guest_revision
                     elif command["action"] == "select-checkpoint" and host:
+                        if local_saves:
+                            raise ValueError("Archivierte Koop-Ordner sind im lokalen Speichermodus nicht verfügbar.")
                         if steam_lobby != "owned" or not steam_membership:
                             raise ValueError("Zuerst eine private Steam-Lobby erstellen.")
                         if campaign_request or new_game_in_progress or checkpoint_grant is not None:
@@ -1287,7 +1313,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                         if checkpoint_grant is not None:
                             raise ValueError('Der Koop-Spielstand wird bereits geladen oder gespielt.')
                         if not new_game_supported:
-                            raise ValueError("Beide Spieler müssen den Neustart mit demselben geschützten Build vorbereiten.")
+                            raise ValueError("Beide Spieler müssen mit demselben Build im RE2-Titelmenü verbunden sein.")
                         host.lobby.select_new_game(command["value"], command["revision"])
                     elif command["action"] == "configure" and host:
                         value = command["value"]
@@ -1387,7 +1413,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                             direct_campaign_available=bool(prepare_new_campaign and steam_membership
                                                            and stage_campaign is None and not revocations),
                             direct_campaign_prepared=bool(prepared_revision and supports_new_game),
-                            guest_preparation=guest_preparation,
+                            guest_preparation=guest_preparation, local_saves=local_saves,
                             campaign_setup_error=setup_error)
         check = lobby_message["data"].get("load_check") if lobby_message is not None else None
         if scenes is not None:
@@ -1408,6 +1434,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                     live = _active_cutscene_guard(data, receipt_scope, scene_stage[2], selection["new_game"],
                                                   load_source.campaign_binding)
                     next_scene_guard = now + .25
+                scenes.local_run_id = load_source.campaign_binding["run_id"] if local_saves else None
                 scenes.bind(scope if live or prepared_start else None, live)
             else:
                 scenes.bind(None, False)
@@ -1706,7 +1733,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
 
 def run_automatic_bridge(data, transport, host_id, guest_id, *, stop, save_catalog=None,
                          load_source=None, stage_campaign=None, enable_campaign=None,
-                         campaign_setup_status=None, prepare_new_campaign=None, exchange_checkpoint=None):
+                         campaign_setup_status=None, prepare_new_campaign=None, exchange_checkpoint=None, local_saves=False):
     """Follow the Steam invitation and membership of the owning game process."""
     role = b"H"
     last_link_loss = {}
@@ -1718,7 +1745,7 @@ def run_automatic_bridge(data, transport, host_id, guest_id, *, stop, save_catal
                        load_source=load_source, stage_campaign=stage_campaign, enable_campaign=enable_campaign,
                        campaign_setup_status=campaign_setup_status,
                        previous_command_id=previous_command_id, last_link_loss=last_link_loss,
-                       prepare_new_campaign=prepare_new_campaign, exchange_checkpoint=exchange_checkpoint)
+                       prepare_new_campaign=prepare_new_campaign, exchange_checkpoint=exchange_checkpoint, local_saves=local_saves)
             return
         except _LobbyRoleChanged as change:
             role = change.args[0]
@@ -1790,19 +1817,10 @@ def main():
         with _GameProcessExit(args.pid) as game_exit, lock_data_directory(args.data):
             pipe = SteamPipe(args.pid, batch_reads=True)
             if args.role == "auto":
-                from campaign_setup import CampaignSetup
-                from coop_checkpoint import discover_after_launch
-                from threading import Thread
-
-                setup = CampaignSetup(args.data, pipe, game_exit) if args.save_catalog else None
-                if setup:
-                    Thread(target=discover_after_launch, daemon=True,
-                           args=(args.data, SteamPipe(args.pid), game_exit)).start()
+                setup = LocalHostSaveSession(args.data, pipe, game_exit) if args.save_catalog else None
                 run_automatic_bridge(args.data, pipe, args.host_id, args.guest_id, stop=game_exit,
-                                     save_catalog=catalog, enable_campaign=setup.enable if setup else None,
-                                     prepare_new_campaign=setup.enable_new if setup else None,
-                                     exchange_checkpoint=setup.exchange_checkpoint if setup else None,
-                                     campaign_setup_status=setup.status if setup else None)
+                                     save_catalog=catalog, local_saves=True,
+                                     prepare_new_campaign=setup.enable_new if setup else None)
             else:
                 run_bridge(args.data, pipe, b"H" if args.role == "host" else b"G",
                            args.host_id, args.guest_id, lobby_enabled=args.lobby,

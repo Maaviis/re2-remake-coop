@@ -74,7 +74,7 @@ end
 
 local guest_preparation_text = {
     awaiting_reply = "Keine Bestätigung vom Gast. Auf beiden PCs dasselbe ZIP prüfen.",
-    preparing = "Der Gast bereitet seinen geschützten Koop-Ordner vor.",
+    preparing = "Der Gast verbindet sich mit der Kampagne.",
     package_mismatch = "Unterschiedliche Builds. Dasselbe ZIP installieren und RE2 neu starten.",
     guest_window = "Gast: Zum RE2-Fenster wechseln. Die Vorbereitung läuft dann automatisch an.",
     cloud_enabled = "Gast: Steam Cloud für RE2 ausschalten. Die Vorbereitung wird erneut geprüft.",
@@ -132,7 +132,7 @@ local function poll()
     local value = load_file("re2_coop_lobby.json")
     status = valid(value) and value or nil
     archive_choices = nil
-    if status and status.role == "H" and integer(status.game_pid) and fresh(status.written_at) then
+    if status and not status.local_saves and status.role == "H" and integer(status.game_pid) and fresh(status.written_at) then
         local catalog = load_file("re2_coop_host_archive.json")
         if type(catalog) == "table" and catalog.schema == 1 and catalog.game_pid == status.game_pid and type(catalog.choices) == "table" then
             archive_choices = {}
@@ -152,7 +152,7 @@ local function poll()
         latest_checkpoint = (item.scenario == 0 and "Leon A" or "Claire A") .. " · " .. item.saved_at
     end
     checkpoint_anchor, checkpoint_status = nil, nil
-    if status and status.role == "H" and status.connected and fresh(status.written_at) then
+    if status and not status.local_saves and status.role == "H" and status.connected and fresh(status.written_at) then
         local guard = load_file("re2_coop_save_guard.json")
         local hold = guard and guard.load_hold
         if guard and fresh(guard.at) and guard.campaign_mount_ready and hold and hold.phase == "released"
@@ -231,7 +231,7 @@ local function poll_solo()
         end
     elseif now-solo_request.sent>4 and in_title_menu() then
         visible,solo_request,solo_block=true,nil,nil
-        local_error="RE2 hat die Startanfrage nicht bestätigt. Lobby und Koop-Ordner prüfen."
+        local_error="RE2 hat die Startanfrage nicht bestätigt. Lobbyverbindung prüfen."
     end
 end
 
@@ -462,7 +462,7 @@ local function render()
     if view_state.bridge_stopped == true then waiting = "Koop-Bridge beendet. RE2 auf beiden PCs schließen und neu über Steam starten."
     elseif not live then waiting = "Kein aktueller Bridge-Status. Verbindung wird geprüft."
     elseif restarting then waiting = "RE2 schließen. Steam startet das Spiel neu."
-    elseif view_state.campaign_setup_status == "preparing" then waiting = "RE2 prüft den Koop-Ordner …"
+    elseif view_state.campaign_setup_status == "preparing" then waiting = "Spieler werden mit der Lobby verbunden …"
     elseif steam_lobby == "leaving" then waiting = "Steam-Lobby wird verlassen …"
     elseif os.time() < pending_until then waiting = "Anfrage wird verarbeitet …" end
     local lobby_wait = waiting or (not data and "Warten auf den Lobby-Status.")
@@ -471,10 +471,10 @@ local function render()
     local peer_incompatible = connected and campaign_supported and view_state.campaign_peer_supported == false
     local new_supported = connected and campaign_supported and not peer_incompatible and view_state.new_game_supported == true
     local direct = membership and (view_state.direct_campaign_available or view_state.direct_campaign_prepared)
-    local new_wait = "Der Gast richtet seinen Koop-Ordner automatisch ein. Bei Stillstand auf beiden PCs das gleiche ZIP prüfen."
+    local new_wait = "Warte auf den Gast im Titelmenü. Beide Spieler brauchen dasselbe ZIP."
     local new_game = data and data.new_game
     local selected_checkpoint = data and data.settings.coop_checkpoint
-    local can_browse = enabled and host and steam_lobby == "owned" and membership and in_title_menu()
+    local can_browse = not view_state.local_saves and enabled and data and host and steam_lobby == "owned" and membership and in_title_menu()
         and not (data.load_check and data.load_check.phase ~= "failed")
     local function change_page(value)
         page, archive_page = value, 1
@@ -582,16 +582,16 @@ local function render()
         label(28, 202, new_scenario_labels[find(new_scenarios,new_game.scenario)] .. " · " .. new_difficulty_labels[find(new_difficulties,new_game.difficulty)])
     end
     if host then
-        local can_prepare = not new_supported and direct and in_title_menu()
+        local can_prepare = not new_supported and direct and (not view_state.local_saves or connected) and in_title_menu()
         button(252, "Neues Spiel", not waiting and (new_supported or can_prepare), function()
             if not new_supported then send("prepare-new-campaign", true) end
             if connected then change_page("new") end
         end, waiting or (not membership and "Zuerst eine private Steam-Lobby erstellen." or
-            (direct and "Zum RE2-Titelmenü zurückkehren." or "Koop-Ordner und installierte Version auf beiden PCs prüfen.")))
+            (direct and "Zum RE2-Titelmenü zurückkehren." or "Beide Spieler müssen mit demselben ZIP in der Lobby sein.")))
     end
     if host then
         button(307, "Spiel laden", can_browse, function() change_page("archive") end,
-            lobby_wait or (not membership and "Private Steam-Lobby erstellen." or not in_title_menu()
+            lobby_wait or (view_state.local_saves and "Gemeinsames Laden eines lokalen Host-Spielstands ist in diesem Build noch nicht verfügbar." or not membership and "Private Steam-Lobby erstellen." or not in_title_menu()
                 and "Koop-Spielstände im RE2-Titelmenü wählen." or "Aktiven Ladevorgang zuerst beenden."))
     end
     local host_ready = connected and data.ready[data.host_id]
@@ -642,7 +642,7 @@ local function render()
             or "Gast: Bereitschaft zurücknehmen und für Kampagnenstart bestätigen."))
     local can_start = not start_block
     local start_label = view_state.role == "G" and "Warten auf Host" or "Spiel starten"
-    local solo_available = host and not selected_checkpoint and membership and view_state.connected == false and campaign_supported and in_title_menu()
+    local solo_available = not view_state.local_saves and host and not selected_checkpoint and membership and view_state.connected == false and campaign_supported and in_title_menu()
     if solo_available then
         button(533, "Solotest starten (Leon A, Normal)", not waiting and not solo_request, function()
             local ok, simulator = pcall(require, "re2_coop.cutscene_test_peer")

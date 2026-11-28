@@ -98,8 +98,10 @@ function M.read_release()
     local protected_inventory = guard.runtime_protection == true and token(namespace, 32)
         and type(release) == 'table' and token(release.id, 32) and release.snapshot_epoch == scope.snapshot_epoch
         and guard.campaign_mount_ready == namespace
-    return {equipment_namespace = protected_inventory and namespace or nil,
-        release_id = protected_inventory and release.id or nil,
+    local local_inventory = guard.protection.local_role == scope.role and token(guard.protection.run_id, 32)
+        and type(release) == 'table' and token(release.id, 32) and release.snapshot_epoch == scope.snapshot_epoch
+    return {equipment_namespace = local_inventory and guard.protection.run_id or protected_inventory and namespace or nil,
+        release_id = (protected_inventory or local_inventory) and release.id or nil,
         request_id = id, session_id = scope.session_id, attempt_id = scope.attempt_id,
         game_pid = scope.game_pid, role = scope.role, revision = scope.revision, snapshot_epoch = scope.snapshot_epoch,
         player_address = player, scene_address = scene, scenario = scope.scenario}

@@ -37,7 +37,16 @@ def _account_key(account_id):
 
 
 class GuestEquipmentStore:
-    def __init__(self, solo_save_path, campaign_namespace):
+    def __init__(self, solo_save_path, campaign_namespace, *, local_data=None):
+        if local_data is not None:
+            if solo_save_path is not None or not _token(campaign_namespace):
+                raise ValueError("Invalid local guest inventory identity")
+            _directory_id(local_data)
+            self.root = local_data
+            self.namespace = campaign_namespace
+            self.prefix = 're2_coop_guest_' + campaign_namespace + '_'
+            return
+        self.prefix = ''
         archive = HostArchive(solo_save_path, campaign_namespace)
         self.root = archive.root / 'guest-equipment'
         self.namespace = archive.namespace
@@ -46,10 +55,10 @@ class GuestEquipmentStore:
     def _locked(self):
         # Both bridge restarts and concurrent workers must serialize the read/check/replace.
         with _thread_lock:
-            for directory in (self.root.parent.parent, self.root.parent, self.root):
+            for directory in (() if self.prefix else (self.root.parent.parent, self.root.parent, self.root)):
                 directory.mkdir(exist_ok=True)
                 _directory_id(directory)
-            lock_path = self.root / 'equipment.lock'
+            lock_path = self.root / (self.prefix + 'equipment.lock')
             _entry(lock_path, directory=False, missing_ok=True)
             with lock_path.open('a+b') as stream:
                 if os.name == 'nt':
@@ -65,7 +74,7 @@ class GuestEquipmentStore:
         return state_digest([self.namespace, account_key, lease, equipment])
 
     def _read(self, account_key):
-        path = self.root / (account_key + '.json')
+        path = self.root / (self.prefix + account_key + '.json')
         if _entry(path, directory=False, missing_ok=True) is None:
             return None
         try:
@@ -89,7 +98,7 @@ class GuestEquipmentStore:
         return {**record, 'writer': writer}
 
     def _write(self, account_key, lease, writer, equipment):
-        write_json(self.root / (account_key + '.json'), {
+        write_json(self.root / (self.prefix + account_key + '.json'), {
             'schema': 2, 'lease': lease, 'writer': writer, 'equipment': equipment,
             'digest': state_digest([self.namespace, account_key, lease, writer, equipment]),
         })
