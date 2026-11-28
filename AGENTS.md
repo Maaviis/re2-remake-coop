@@ -17,3 +17,21 @@ Der Dev-Lead koordiniert die Abnahme mit Maavi. Für Laufzeitänderungen gilt w�
 5. Beide PCs verwenden dasselbe SHA-256-geprüfte Archiv. Vor Tests private Spielstände sichern, Wiederherstellbarkeit überprüfen und isolierte Profile verwenden. Nach dem Lauf die Originale mit der Sicherung vergleichen.
 6. Einen Laufzeitfix erst nach der phasenspezifischen Abnahme integrieren. Bei einer neuen blockierenden Regression den betreffenden Kandidaten isolieren. Änderungen an einer unbestätigten Reparatur brauchen einen neuen, getrennt prüfbaren Befund.
 7. Einen Known-Good-Eintrag erst nach drei erfolgreichen vollständigen Läufen mit demselben Build auf unterschiedlichen PCs und Steam-Konten erstellen. Commit, Archivhash, RE2-/REFramework-Versionen, geprüfte Matrixzeilen, Einschränkungen, Nachweise und geprüften Rückweg festhalten. Der synchronisierte Skip bleibt in einer freigegebenen Stabilitätsversion standardmäßig deaktiviert, solange Phase D offen ist.
+
+## Automatische Modellwahl mit nativen Codex-Subagents
+
+Der koordinierende Agent wählt bei jedem Auftrag selbst Modell, Reasoning-Stufe und Zuschnitt. Direkte Routinearbeit ohne Delegationsgewinn erledigt er selbst. Bei einer sinnvoll abgrenzbaren Teilaufgabe verwende die nativen Subagents mit den Rollen unter `.codex/agents/`. Die benannten Rollen legen Modell und Stufe fest. Für eine andere Stufe oder Modellwahl sowie auf Oberflächen ohne Rollenauswahl einen generischen Subagent mit expliziter Modell-ID, Stufe und dem Rollenauftrag verwenden. Bei isoliertem Kontext gehören Repositorypfad, Build, Ziel, relevante Belege, Schreibbereich und Abnahmekriterium in den Auftrag.
+
+| Rolle | Modell | Ausgangsstufe | Einsatz |
+|---|---|---|---|
+| triage | gpt-6-luna | low | Suche und begrenzte Logauswertung |
+| visual | gpt-6.1-terra | medium | Visuelle Befunde und Exploration |
+| implementation | gpt-6.1-sol | medium | Produktive Änderung und Regressionstest |
+| second_opinion | gpt-6.2-sol | high | Unabhängige Lösung oder Gegenprobe |
+| critical_review | gpt-6.2-astra | high | Architektur, Netzwerk, Nebenläufigkeit und kritisches Review |
+
+Maßgeblich sind die im aktuellen Client für Subagents angebotenen Modelle und Stufen. Bei einer geänderten Umgebung den Laufzeitkatalog prüfen (lokal auch `codex debug models`). Ist eine Wahl nicht verfügbar, eine unterstützte Alternative wählen und die Abweichung nennen. Für einfache Befunde genügt meist low. Für normale Implementierungen mit medium beginnen. Bei widerlegter Hypothese, wiederholtem Fehlschlag oder einem Risiko für Spielstände oder Sitzungsfreigabe mit den bisherigen Belegen gezielt auf high bzw. einen anderen Spezialisten eskalieren. Höhere Stufen brauchen eine konkrete offene Frage.
+
+Wenn Delegation einen konkreten Nutzen hat, genügt gewöhnlich ein Subagent. Zwei parallel laufende Subagents sind für unabhängige Aufgaben vorgesehen. Pro Dateibereich gibt es einen Schreibverantwortlichen. Kritische Änderungen vor Integration möglichst durch ein anderes Modell prüfen lassen. Der Koordinator entscheidet über die Integration anhand von Diff, Regressionstest und der erforderlichen Laufzeitabnahme.
+
+Für delegierte Arbeit im vorhandenen PR, Issue oder Abschlussbericht festhalten: Teilaufgabe, tatsächlich angeforderte Modell-ID und Stufe, Auswahlgrund, Ausführungsergebnis und verbleibende Evidenzlücke. Einen fehlgeschlagenen Aufruf als solchen ausweisen. Die Einrichtung gilt für Codex-Sitzungen, die die Projektanweisungen dieses Checkouts laden.

@@ -1,0 +1,5 @@
+name = "implementation"
+description = "Abgegrenzte Implementierungen, Bugfixes, Refactoring und längere Entwicklungsaufgaben."
+model = "gpt-6.1-sol"
+model_reasoning_effort = "medium"
+developer_instructions = "Bearbeite den zugewiesenen Dateibereich. Verwende vorhandene Systeme, reproduziere den Fehler und teste den kleinsten gezielten Eingriff. Dokumentiere Befund, Tests und offene Laufzeitabnahme."
