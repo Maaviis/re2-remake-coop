@@ -1,5 +1,13 @@
 # Kontobindung nativer Checkpoints · Untersuchung, 28. November 2026
 
+**Aktualisierung für MVC:** Main `09b98b3` und der Verbraucherentwurf #183
+verwenden die nativen lokalen Host-Spielstände. Ein separater Koop-Ordner darf
+beim Verbraucherstart auf keinem PC vorausgesetzt werden. Der bisherige
+Vorschlag über `CheckpointWorkspace.prepare(..., account_variant=...)` ist
+deshalb zurückgestellt. Die folgenden E3-Befunde bleiben historische
+Komponentennachweise für `873368c`. Der aktuelle Abstimmungs- und Diagnoseauftrag
+steht in [MVC_CONTINUE_CONTRACT.md](MVC_CONTINUE_CONTRACT.md).
+
 ## Befund und Abgrenzung
 
 Der native Einzelinstanzvergleich ist jetzt ausgeführt (**E3**):
@@ -63,7 +71,36 @@ Zusätzlich stimmt die konkrete Hüllenumsetzung aller drei nativen Testdateien
 mit den unabhängig kompilierten unveränderten C#-Referenzklassen überein. Der
 Katalogbefund aus E3 beruht damit auf einer gesondert geprüften Umsetzung.
 
-## Gegenwärtiger Importvertrag
+## Vollständiger Dateisatz im Speicher (E2)
+
+`HeaderCipher.resign_save_set_in_memory(files, slot=..., target=...,
+expected_hashes=...)` verarbeitet ausschließlich den ausgewählten nativen
+Slot, `data021Slot.bin` und `data00-1.bin`. Slot 0 heißt `data000.bin`,
+manuelle Slots 1–20 heißen `dataNNNSlot.bin`. Die Dateiwerte werden zuerst
+kopiert; vor der Ableitung müssen alle drei Quellhashes, nativen Signaturen
+und Kontokennungen zusammenpassen. Die Rückgabe ist eine unveränderliche
+Zuordnung zu unveränderlichen Bytes und entsteht erst vollständig.
+
+23 Formatfälle prüfen unter anderem voneinander verschiedene Nutzdaten,
+die unabhängige C#-Referenz, Namensbindung, Quellenverlust, beschädigte
+Signaturen und unzulässige Headeränderungen. Sie bestehen auch unter
+`python -O`; die Integritätsnachprüfung verwendet keine wegoptimierbare
+Assertion. Insgesamt bestehen 50 gezielte Fälle für Format, Archiv und
+Transfer. Das unabhängige Review hat die 23 Formatfälle separat bestätigt.
+
+Ein zusätzlicher Offline-Lauf verarbeitet die drei unveränderten historischen
+nativen Dateien. Das vollständige Ergebnis stimmt pro Datei mit der bereits
+unabhängig kompilierten C#-Referenz überein. Rückumsetzung, Quellidentitäten
+und Quellbytes sind geprüft. Es wurde kein Spiel gestartet und keine
+Spielstandsdatei geschrieben. [E2-Messbericht](../../validation/checkpoint-save-set-format-2026-11-28.json).
+
+Passende Kontohüllen beweisen keine gemeinsame Speichergeneration. Ein späterer
+Aufrufer muss die Quellauswahl, ihren konsistenten nativen Abschluss und ihre
+Hashbindung gesondert prüfen. Manuelle Slots sind hier nur durch synthetische
+öffentliche Formatdaten geprüft. Der Baustein stellt keine Dateien für RE2
+bereit und erteilt keine Ladefreigabe.
+
+## Historischer Importvertrag vor MVC
 
 Main `382a7f9` und der Abbruch-Draft #176 verwenden dieselben Quellbytes auf
 beiden Rollen. `GuestCheckpointArchive.finish()` veröffentlicht erst nach
@@ -84,7 +121,11 @@ Vorbereitungsbeleg unvereinbar. Die Hashprüfungen dürfen dafür nicht entfalle
 Der Offline-Baustein wird von keiner Bridge, keinem Lua-Skript oder Plugin
 importiert und gehört nicht zum Steam-Paket.
 
-## Schnittstellenvorschlag an Sasha · noch nicht implementiert
+## Zurückgestellter Ordner-Schnittstellenvorschlag · nicht implementiert
+
+Der folgende Vorschlag dokumentiert den Stand vor der MVC-Umstellung. Er ist
+kein aktiver Integrationsauftrag mehr. Insbesondere wird der Schreibpfad in
+einen Koop-Arbeitsordner nicht in den MVC-Verbraucher übernommen.
 
 Betroffen wären #157/#176 und der bereits integrierte native Import-/Katalogpfad
 aus #173/#177. Die Lobbyauswahl und der gemeinsame Weltvergleich sollen weiter
@@ -127,15 +168,15 @@ Schutzbedingungen bleiben bis zu dieser Entscheidung unverändert.
 
 ## Nächster Laufzeitnachweis
 
-Die Phasenfolge aus [STABILITY_RECOVERY.md](../testing/STABILITY_RECOVERY.md)
-und Sashas [Issue #180](https://github.com/Maaviis/re2-remake-coop/issues/180)
-gilt weiter. Diese Untersuchung aktiviert keine neue Spieloption.
+Die aktuelle gemeinsame Abnahme steht in Sashas
+[Issue #184](https://github.com/Maaviis/re2-remake-coop/issues/184#issuecomment-7244140799):
+Kandidat `ee24fc2`, gemeinsame Überspringen-Funktion aus, neue Serienabnahme.
+Diese Formatuntersuchung ändert weder den Kandidaten noch dessen Freigabe.
 
-Der erste native Übergang ist durch den synthetischen E3-Vergleich eingegrenzt.
-Für die Umsetzung entscheidet Sasha über die versionierte Vorbereitungs-/Policy-
-Bindung und die Capability-Aushandlung. Nach passender Phasenfreigabe folgt ein
-gesonderter Kandidat mit unveränderter Hostquelle und nachgewiesener lokaler
-Ableitung auf dem echten Gastkonto. Pro Rolle Importstatus, Katalogreferenz,
-ersten Ladeaufruf und Weltfreigabe sichern. Erst der vollständige
-Speichern-/Steam-Neustart-/Fortsetzen-Ablauf mit zwei Konten und anschließend
-geprüfter Rücksicherung erfüllt die E4-Abnahme.
+Für Fortsetzen fehlt zuerst eine nachgewiesene native Lesebereitstellung am
+Gasttitel. Der begrenzte Diagnosepunkt, die betroffenen gemeinsamen Aufrufe
+und die vollständige spätere Abnahme sind in
+[MVC_CONTINUE_CONTRACT.md](MVC_CONTINUE_CONTRACT.md) beschrieben. Sasha stimmt
+den neuen Vertrag und den Zeitpunkt mit dem anderen Entwickler ab. E3 des
+neuen MVC-Lesepfads, echter fremder Kontoinhalt, normaler Steam-Neustart und E4
+sind weiterhin offen.
