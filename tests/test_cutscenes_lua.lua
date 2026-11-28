@@ -228,18 +228,34 @@ local function consumer_transition(role, host_skipped)
     local local_pid=role=='H' and 101 or 202
     local receipt={schema=1,role=role,game_pid=local_pid,attempt_id=string.rep('6',32),
         local_run_id=string.rep('5',32)}
-    local membership={schema=1,revision=1,role=role,game_pid=local_pid}
+    local epoch,request,session=string.rep('a',16),string.rep('b',32),string.rep('c',32)
+    local membership={schema=1,revision=1,role=role,game_pid=local_pid,snapshot_epoch=epoch}
+    local hold={schema=1,scope='prepared_load_native_pause',phase='released',native_phase='released',
+        load_request_id=request,pause_id=request,guard_run_id='guard',
+        campaign={role=role,session_id=session,revision=1,game_pid=local_pid,snapshot_epoch=epoch,
+            attempt_id=receipt.attempt_id,protection_run_id=receipt.local_run_id,scenario=1,local_player='10',local_scene='20'},
+        release={id=request,snapshot_epoch=epoch}}
+    local guard={schema=1,active=true,protection_active=true,in_title=false,load_phase='scene_loaded',load_error='',
+        load_request_id=request,policy_id=request,guard_run_id='guard',load_hold=hold,
+        protection={game_pid=local_pid,local_role=role,run_id=receipt.local_run_id}}
     local files={['re2_coop_cutscene_peer.json']=receipt,['re2_coop_native_peer.json']=membership,
-        ['re2_coop_local_session.json']={schema=1,local_role=role,game_pid=local_pid,run_id=receipt.local_run_id,revision=1}}
-    fs={read=function(path) return files[path] and path or '' end}
-    json={load_string=function(path) return files[path] end,dump_file=function() return true end}
+        ['re2_coop_save_guard.json']=guard,
+        ['re2_coop_local_session.json']={schema=1,local_role=role,game_pid=local_pid,run_id=receipt.local_run_id,
+            revision=1,session_id=session}}
+    local read_count=0
+    fs={read=function(path)
+        read_count=read_count+1
+        return files[path] and read_count..':'..path or ''
+    end}
+    json={load_string=function(bytes) return files[bytes:match(':(.+)$')] end,
+        dump_file=function() error('the consumer cannot publish scene decisions') end}
     os.clock=function() return time_ms/1000 end
     reframework.is_key_down=function() input_reads=input_reads+1; return false end
     dofile('reframework/autorun/re2_coop_cutscenes.lua')
     local function sample(ms,phase,skipped)
         time_ms=ms
         wall=1234+math.floor(ms/1000)
-        receipt.at,membership.at=wall,wall
+        receipt.at,membership.at,guard.at,hold.observed_at=wall,wall,wall,wall
         receipt.peer=phase and {event='evt_20011',occurrence=1,phase=phase,
             vote=skipped and 1 or 0,decision=skipped and 'host_skipped' or 'none'}
         tick()
@@ -260,8 +276,40 @@ local function consumer_transition(role, host_skipped)
     sample(723,'waiting'); play(truck,truck_state)
     sample(1729,'playing'); play(truck,truck_state)
     assert(truck_state.get_State==5,'fixture must reach the first native scene on '..role)
-    if role=='H' and host_skipped then
+    if host_skipped or role=='G' then
         invoke(event_manager,'skipEventPauseUI',camera,function() truck_fields.get_Skiped=true end)
+        assert(truck_fields.get_Skiped==(role=='H'),'guest timeline menu must resume the native scene without skipping')
+        assert((calls.resumeEventPauseUI or 0)==(role=='G' and 1 or 0))
+    end
+    local movie_fields={_IsOpenPauseUI=true}
+    local movie=object(manager,910,movie_fields)
+    local function movie_skip()
+        local skipped=false
+        invoke(manager,'requestSkipMovie',movie,function() skipped=true end)
+        return skipped
+    end
+    assert(movie_skip()==(role=='H'),'guest movie menu must resume the native scene without skipping')
+    assert((calls.requestResumeMovie or 0)==(role=='G' and 1 or 0))
+    movie_fields._IsOpenPauseUI=false
+    assert(movie_skip(),'a movie request outside the pause UI belongs to the engine')
+    if role=='G' then
+        movie_fields._IsOpenPauseUI=true
+        files['re2_coop_cutscene_peer.json']=nil
+        assert(not movie_skip(),'guest input policy does not need a scene receipt')
+        membership.snapshot_epoch=string.rep('d',16)
+        assert(movie_skip(),'a different Steam membership cannot inherit a guest release')
+        membership.snapshot_epoch=epoch
+        hold.phase='held'
+        assert(movie_skip(),'an unreleased campaign cannot change the menu action')
+        hold.phase='released'
+        membership.at=wall-3
+        assert(movie_skip(),'a stale Steam receipt cannot affect an ordinary menu')
+        files['re2_coop_save_guard.json']=nil
+        assert(movie_skip(),'solo movie menu must retain its native skip')
+        local solo_skipped=false
+        invoke(event_manager,'skipEventPauseUI',camera,function() solo_skipped=true end)
+        assert(solo_skipped,'solo camera menu must retain its native skip')
+        files['re2_coop_save_guard.json']=guard
     end
     if role=='H' then sample(6824,'playing') else sample(6824,'ended',host_skipped) end
     invoke(timeline,'updateCleanup',truck,function() truck_state.get_State=7 end)
@@ -273,7 +321,10 @@ local function consumer_transition(role, host_skipped)
         sample(ms); play(car,car_state)
         if ms==9033 then plays_at_first_car_retry=car_state.get_State==5 end
     end
-    local clean=not next(hooks) and #updates==0 and #frames==0 and input_reads==0
+    local clean=#updates==0 and #frames==0 and input_reads==0
+    for key in pairs(hooks) do
+        if key~=event_manager..'.skipEventPauseUI' and key~=manager..'.requestSkipMovie' then clean=false end
+    end
     hooks,updates,frames,calls={},{},{},old_calls
     fs,json,os.clock,reframework.is_key_down=old_fs,old_json,old_clock,old_key
     camera_fields._ActiveCameraEventInfo=nil
@@ -287,7 +338,7 @@ for _,host_skipped in ipairs({true,false}) do
         'consumer blocked native evt_10001 after evt_20011 with no subsequent scene receipt: H='..
         tostring(host_eventual)..' G='..tostring(guest_eventual))
     assert(host_car and guest_car,'native car playback must start on the first eligible tick on both PCs')
-    assert(host_clean and guest_clean,'consumer must leave scene hooks, menu inputs and frame callbacks unregistered')
+    assert(host_clean and guest_clean,'only the two native menu commands may be intercepted')
 end
 print('Consumer lets both roles advance to the next native scene during a sustained receipt gap')
 
