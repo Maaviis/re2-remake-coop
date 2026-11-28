@@ -314,7 +314,7 @@ local function apply_test_pose(pose, same_pose)
             error("Transform setters unavailable")
         end
         local campaign_object = campaign_enabled()
-        local attach_mannequin = (campaign_object or mannequin_enabled) and prepare_mannequin(object_type)
+        local attach_mannequin = not campaign_object and mannequin_enabled and prepare_mannequin(object_type)
         owned_object = create:call(nil, campaign_object and "RE2CoopRemotePlayer" or "RE2CoopRemotePoseTest")
         destroy_object = destroy
         if owned_object == nil then error("could not create test object") end
@@ -335,7 +335,6 @@ end
 
 local function verify_test_pose(pose)
     if not sdk.is_managed_object(owned_object) then error("test object no longer exists") end
-    if campaign_enabled() and mannequin_renderer == nil then error("campaign mannequin unavailable") end
     local transform = owned_object:call("get_Transform")
     if transform == nil then error("test object has no transform") end
     local p, q = pose.origin, pose.rotation
@@ -381,17 +380,9 @@ local function update_avatar(player, pose, viewer_role)
         last_render_reason = detail
         log.info("RE2_COOP_CAMPAIGN_AVATAR " .. detail)
     end
-    if ok and ready == avatar_visible then return end
-
-    local switched = pcall(function()
-        local show_mannequin = not (ok and ready)
-        owned_object:call("set_DrawSelf", show_mannequin)
-        assert(owned_object:call("get_DrawSelf") == show_mannequin)
-    end)
-    if not ok or not switched then
+    if not ok then
         avatar_failed = true
         clear_avatar()
-        pcall(owned_object.call, owned_object, "set_DrawSelf", true)
         avatar_visible = false
         return
     end
@@ -408,7 +399,6 @@ local function advance_avatar()
     end
     if avatar:advance() == false then
         avatar_visible = false
-        if owned_object then owned_object:call("set_DrawSelf", true) end
     end
 end
 

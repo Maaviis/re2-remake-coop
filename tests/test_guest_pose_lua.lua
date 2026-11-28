@@ -619,7 +619,7 @@ for _, role in ipairs({'H', 'G'}) do
     guest.document.pose.campaign_attempt_id = peer_attempt
     render(guest)
     guest.update()
-    assert(guest.created == 1 and guest.mesh_components == 1 and guest.writes == 1)
+    assert(guest.created == 1 and guest.mesh_components == 0 and guest.writes == 1, "campaign anchor must not load a stock mannequin")
     guest.document.sequence = 2
     guest.document.pose.position = {3, 4, 5}
     render(guest)
@@ -717,17 +717,17 @@ do
     assert(blocked == 1, 'the blocked native release must be diagnosed once per transition')
     guest.guard.load_hold.phase = 'released'
     render(guest)
-    assert(guest.avatar_updates==1 and guest.stock_drawn)
+    assert(guest.avatar_updates==1 and guest.resource_loads==0)
     guest.avatar_ready = true
     render(guest)
-    assert(guest.avatar_pose.motion.name=='source_idle' and not guest.stock_drawn)
+    assert(guest.avatar_pose.motion.name=='source_idle' and guest.mesh_components==0)
     local previous_advances=guest.avatar_advances
     guest.update()
     guest.update()
     assert(guest.avatar_advances>previous_advances, 'rendered poses must advance between network reads')
     guest.document.sequence, guest.document.pose.motion = 2, nil
     render(guest)
-    assert(guest.stock_drawn, 'missing clip left the mannequin hidden')
+    assert(guest.mesh_components==0 and guest.resource_loads==0, 'missing clip substituted the stock mannequin')
     local clears = guest.avatar_clears
     guest.document.connected=false
     render(guest)
@@ -769,7 +769,7 @@ transition.campaign_object = true
 transition.guard.load_hold.phase = 'released'
 render(transition)
 transition.update()
-assert(transition.destroyed == 1 and transition.created == 2 and transition.mesh_components == 1,
+assert(transition.destroyed == 1 and transition.created == 2 and transition.mesh_components == 0,
     'a campaign must replace the bare diagnostic object with the visible partner')
 print("ok - authorized campaign playback replaces an existing diagnostic object")
 
@@ -825,7 +825,7 @@ guest.document.pose.observer_sequence = 2
 guest.document.pose.campaign_area = guest.native_area
 render(guest)
 guest.update()
-assert(guest.created == 2 and guest.mesh_components == 2, 'the partner did not join the confirmed new area')
+assert(guest.created == 2 and guest.mesh_components == 0, 'the partner did not join the confirmed new area')
 print("ok - both peers must report the new native map and area before the partner appears again")
 
 guest = campaign_peer('H')
