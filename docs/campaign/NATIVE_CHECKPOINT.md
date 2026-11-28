@@ -439,30 +439,56 @@ insbesondere ist die kontenübergreifende Verwendbarkeit der Dateien offen.
    und deaktivierter RE2-Cloud verwenden. RE2 beenden, Originaldateien
    einschließlich Steam-Dateicache sichern und ihre Prüfsummen erfassen.
    Das Gastprofil braucht für diesen Versuch einen leeren Szenario-Katalog.
-2. Beide starten RE2 regulär über Steam. Der Host lädt den Gast ein.
+2. Beide starten RE2 regulär über Steam und prüfen 1 % Spielsound.
+   Der Host lädt den Gast ein.
    Eine geschützte neue Kampagne starten. Beide Spieler bestätigen Ort,
    Figur und gegenseitige Bewegung. In der Freigabediagnose muss auf
    beiden Seiten `paired` stehen. Scheitert der Start vorher, je Rolle
    den letzten Übergang in `re2_coop_campaign_release_status.json` erfassen.
-3. Der Host speichert am vereinbarten Ort über F9. Meldung, native
-   Slotnummer, Zeitstempel und Manifestkennung festhalten. Einen weiteren
-   Speichervorgang im entbehrlichen Profil unterbrechen. Nach dem Beenden
-   beider Prozesse alle drei Dateien der letzten vollständigen Generation
-   erneut gegen deren Manifest prüfen.
-4. Nach einem Gastschuss von 10 auf 9 Patronen die Verbindung vor der
-   Host-Bestätigung trennen. Die Unterbrechung auf beiden PCs festhalten.
-   Für **Fortsetzen** beide Spiele regulär über Steam im frischen Titelmenü
-   öffnen und eine neue Lobby erstellen. Der Host wählt unter **Spiel laden**
-   die zuvor gesicherte Generation. Beide bestätigen ihre Bereitschaft und
-   der Host klickt **Spiel starten**. Auf dem Gast bleibt der
-   Einzelspieler-Katalog leer. Vor der Auswahl und nach dem Wiedereinstieg
-   dieselben lokalen Prozess-IDs nachweisen. Die aktuelle native
-   Slotreferenz zusätzlich an die Prüfsumme der ausgewählten Generation
-   binden. Speicherzeitpunkt und nativen Slot-Zeitstempel getrennt
-   protokollieren. Figur, Schwierigkeit, Ort und gegenseitige Bewegung
-   mit Schritt 3 vergleichen. Beide Freigabeprotokolle müssen für denselben
-   neuen Versuch `paired` mit derselben frischen Freigabe melden. Gastinventar
-   mit 9 Patronen und unveränderte Hostausrüstung getrennt prüfen.
+3. Der Host speichert am vereinbarten Ort über F9. Die Meldung
+   **Koop-Checkpoint auf diesem PC gesichert**, den Status `saved`, native
+   Slotnummer, Zeitstempel und Manifestkennung festhalten. Alle drei Dateien
+   dieser Generation gegen das Manifest prüfen. Einen weiteren Speichervorgang
+   ausschließlich im entbehrlichen Profil unterbrechen; dabei den beobachteten
+   Abbruchpunkt festhalten. Nach dem Beenden beider Prozesse muss die letzte
+   vollständige Generation weiterhin verifiziert sein. Unvollständige Dateien
+   dürfen nicht als gültige Generation erscheinen. Eine beobachtete native
+   Phase `saving` belegt noch keinen physischen Schreibzugriff.
+4. Für **Fortsetzen** beide Spiele regulär über Steam im frischen Titelmenü
+   öffnen und eine neue Lobby erstellen. Den Spielsound bei jedem Start auf
+   1 % setzen und zurücklesen. Der Host wählt unter **Spiel laden** die zuvor
+   gesicherte Generation. Beide bestätigen ihre Bereitschaft und der Host
+   klickt **Spiel starten**. Auf dem Gast bleibt der Einzelspieler-Katalog
+   leer. Auf jedem PC vor der Auswahl und nach dem Wiedereinstieg dieselbe
+   lokale Prozess-ID nachweisen; der vorherige Steam-Neustart darf eine neue
+   PID erzeugen. Die aktuelle native Slotreferenz zusätzlich an die Prüfsumme
+   der ausgewählten Generation binden. Speicherzeitpunkt und nativen
+   Slot-Zeitstempel getrennt protokollieren. Figur, Schwierigkeit, Ort und
+   gegenseitige Bewegung mit Schritt 3 vergleichen. Beide Freigabeprotokolle
+   müssen für denselben neuen Versuch `paired` mit derselben frischen
+   Freigabe melden.
 5. Beide Spiele schließen und auf beiden PCs den rückgesicherten
    Einzelspielerbestand und den Dateicache mit Schritt 1 vergleichen.
    Speicherdateien bleiben auf den Testrechnern.
+
+### Anschließende Inventarabnahme (nach Checkpoint-Abstimmung)
+
+Das persönliche Gastinventar folgt erst nach dem nachgewiesenen
+Checkpoint-Ablauf und Sashas Abstimmung. Für den Erstbeitritt ist die reguläre
+Startausrüstung der gewählten Host-Figur die Sollvorgabe. Der aktuelle
+Erstbeitrittspfad kopiert noch die laufende Hostausrüstung
+(`GuestEquipmentLink` → `GuestEquipmentStore.join_with_history`); damit ist
+diese Vorgabe bei einem bereits fortgeschrittenen Host nicht erfüllt.
+
+Für den Wiederbeitritt den tatsächlichen Munitionsstand des Gasts vor und
+nach einem Schuss erfassen. Vor dem Beenden muss der Host den verbleibenden
+Stand bestätigt und in dessen persönlichem Datensatz gespeichert haben.
+Danach den Steam-Neustart-/Fortsetzen-Ablauf aus Schritt 4 wiederholen und
+genau diesen bestätigten Restbestand am Gast zurücklesen. Hostausrüstung
+und Datensätze anderer Steam-Mitspieler müssen unverändert bleiben.
+
+Die vorhandenen E2-Fälle mit einem unbestätigten Schuss und lokalem
+Gastjournal sind gesonderte Unterbrechungsfälle. Sie ersetzen weder diese
+Host-Bestätigung noch eine E4-Abnahme. Welche lokale, noch nicht vom Host
+bestätigte Änderung beim Wiederbeitritt übernommen werden darf, bleibt vor
+einer Änderung des gemeinsamen Inventarvertrags mit Sasha abzustimmen.
