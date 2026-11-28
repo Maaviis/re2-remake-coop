@@ -120,6 +120,15 @@ class CutsceneLinkTests(unittest.TestCase):
                 reply = {**self.latest(), 'type': 'cutscene_reply', 'role': 'G', 'state': state, 'age': 0}
                 self.assertEqual(self.tick(now + .01, reply)['peer'], expected)
 
+    def test_only_host_can_publish_the_completed_skip(self):
+        terminal = dict(event='evt_179', occurrence=3, phase='ended', vote=1, decision='host_skipped')
+        reply = envelope('cutscene_reply', **self.scope, role='H', challenge='7'*32, state=terminal, age=0)
+        self.assertEqual(v1.decode(v1.encode(reply, steam_pose=True), steam_pose=True), reply)
+        for invalid in ({**reply, 'role':'G'}, {**reply, 'state':{**terminal, 'phase':'playing'}},
+                        {**reply, 'state':{**terminal, 'vote':2}}):
+            with self.assertRaises(v1.ProtocolError):
+                v1.encode(invalid, steam_pose=True)
+
     def test_wire_validation(self):
         poll = envelope('cutscene_poll', **self.scope, role='G', challenge='7'*32)
         with self.assertRaises(v1.ProtocolError):

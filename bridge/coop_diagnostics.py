@@ -16,7 +16,7 @@ ENGINE_LINE = re.compile(
     rb"(?:\[Plugin\] )?RE2_COOP_([A-Z_]{1,32}) (.*)$")
 # Only project-owned diagnostic formats may carry native text across the link.
 ENGINE_DETAIL = {
-    "CUTSCENE": r"(?:(?:peer |menu )?evt_\d{1,8}/\d{1,8}/(?:waiting/|playing/|ended/)?\d{1,8}/(?:none|request|accept|decline)|native skip requested: (?:skipEventPauseUI|skip|requestSkip))",
+    "CUTSCENE": r"(?:(?:peer |menu )?evt_\d{1,8}/\d{1,8}/(?:waiting/|playing/|ended/)?\d{1,8}/(?:none|request|accept|decline|host_skipped)|native skip requested: (?:skipEventPauseUI|skip|requestSkip))",
     "CAMPAIGN_POSE": r"[a-z_]{1,64}",
     "CAMPAIGN_AVATAR": r"[a-z_]{1,64}",
     "GUEST_EQUIPMENT": r"[a-z_]{1,64}",

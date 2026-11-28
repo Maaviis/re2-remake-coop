@@ -240,11 +240,11 @@ function M.poll(real)
         return
     end
     local status,report=live()
-    local yes,no,request=pressed(0x71),pressed(0x72),pressed(0x73)
+    local arrival=pressed(0x71)
     if not status then
         if playback then playback,replay_note,arrived=nil,nil,false end
         -- A missing receipt is not a terminal receipt. Preserve the occurrence
-        -- during a read gap while suspending its synthetic arrivals and votes.
+        -- during a read gap while suspending its synthetic arrivals.
         if active_scope and report and report.active==false and same(report,active_scope)
             and report.request_id==active_scope.request_id and math.type(report.at)=='integer'
             and report.at>=active_scope.at and report.at<=os.time() then
@@ -263,19 +263,8 @@ function M.poll(real)
             simulated=true,peer=recorded}
     end
     if observation then
-        if (observation.phase=='waiting' or observation.phase=='ended') and yes then arrived=true end
-        if arrived then
-            simulated.phase=observation.phase
-            if observation.phase=='playing' then
-                if observation.decision=='request' and (yes or no) then
-                    simulated.vote=observation.vote
-                    simulated.decision=yes and 'accept' or 'decline'
-                elseif request and observation.decision~='request' then
-                    simulated.vote=math.max(simulated.vote,observation.vote)+1
-                    simulated.decision='request'
-                end
-            end
-        end
+        if (observation.phase=='waiting' or observation.phase=='ended') and arrival then arrived=true end
+        if arrived then simulated.phase=observation.phase end
     end
     return {schema=1,game_pid=status.game_pid,attempt_id=attempt,role='H',at=os.time(),
         simulated=true,peer=arrived and simulated or nil}

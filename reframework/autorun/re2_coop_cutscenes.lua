@@ -15,7 +15,7 @@ local original,block=sdk.PreHookResult.CALL_ORIGINAL,sdk.PreHookResult.SKIP_ORIG
 local armed=false
 local bound_movies, camera_infos, pending_by_thread={},{},{}
 local apply_camera_skip
-local queued_camera, failed_skip_scene, menu_retry_scene
+local queued_camera, failed_skip_scene, dispatching
 local function owner(prefix,address) return prefix..':'..tostring(address) end
 local function address(obj) return obj and obj:get_address() end
 
@@ -48,29 +48,20 @@ local function install()
     local kick=value(player..'.Phase','Kick')
     local request=value(player..'.Phase','Request')
     local movie_play=value(player..'.Phase','Play')
+    local movie_refresh=value(player..'.Phase','Refresh')
+    local movie_finish=value(player..'.Phase','Finish')
+    local camera_finish=value(tl_state,'Finish')
+    local camera_skip=value(root..'timeline.PerformanceInfo.EventState','SKIP')
+    local camera_setup=value(tl_state,'Setup')
     local function owned(k) return state.owners[k]==true end
     local function intercept(k)
-        if not owned(k) or state.applied then return end
-        return block
+        if owned(k) and state.scene.menu_owner~=k and state.applied~=k then return block end
     end
-    local function menu_skip()
-        local s=state.scene
-        if failed_skip_scene==s and state:authorized() then
-            menu_retry_scene=s
-            return
-        end
-        local previous_vote,previous_decision=s.vote,s.decision
-        state:menu_skip()
-        if s.vote~=previous_vote or s.decision~=previous_decision then
-            log.info(('RE2_COOP_CUTSCENE menu %s/%d/%d/%s'):format(s.event,s.occurrence,s.vote,s.decision))
-        end
-    end
-    local function apply(obj,target)
-        -- Consent belongs to this occurrence. Allow the engine's downstream
-        -- skip calls even if the event manager dispatches them on a later tick.
-        local scene, previously_applied=state.scene,state.applied
-        state.applied=true
+    local function apply(obj,target,k)
+        local scene,previously_applied=state.scene,state.applied
+        state.applied,dispatching=k,k
         local ok,err=pcall(obj.call,obj,target)
+        dispatching=nil
         if ok then
             log.info('RE2_COOP_CUTSCENE native skip requested: '..target)
         else
@@ -119,8 +110,12 @@ local function install()
             -- Use the same deferred camera/fade/audio path as RE2's skip menu.
             -- A native call may start the request and still fail at the Lua boundary.
             local already_requested=retry and mgr:get_field('_SkipEvent')==true
-            if already_requested or (mgr:call('get_CameraEventEnableSkip')==true and apply(mgr,'skipEventPauseUI')) then
-                state.applied=true
+            if already_requested or (mgr:call('get_CameraEventEnableSkip')==true and apply(mgr,'skipEventPauseUI',k)) then
+                if mgr:get_field('_SkipEvent')~=true and info:call('get_Skiped')~=true then
+                    state.applied,failed_skip_scene=false,state.scene
+                    return
+                end
+                state.applied=k
                 queued_camera={scene=state.scene,info=address(info)}
             end
             return
@@ -142,7 +137,7 @@ local function install()
             if performance_object and owner('timeline',address(performance_object))==k
                 and address(performance_object:call('get_CurrentEventInfo'))==queued_camera.info
                 and known[content:call('get_EventID')]==state.scene.event and content:call('get_IsPause')==true then
-                if apply(content,'skip') then queued_camera=nil end
+                if apply(content,'skip',k) then queued_camera=nil end
                 return
             end
         end
@@ -150,23 +145,61 @@ local function install()
     for _,name in ipairs({'cancelProcess','resetProcess','updateCleanup'}) do
         hook(performance,name,function(a)
             local k=owner('timeline',sdk.to_int64(a[2]))
-            state:finish(k); camera_infos[k]=nil
+            if not owned(k) then state.deferred[k]=nil; return end
+            local obj=sdk.to_managed_object(a[2])
+            local info=obj:call('get_CurrentEventInfo')
+            local scene=state.scene
+            local skipped=scene.menu_owner==k and (scene.skipped_camera==k or info and address(info)==camera_infos[k]
+                and info:call('get_Skiped')==true)
+            thread.get_hook_storage().re2_camera_end={object=obj,key=k,scene=scene,skipped=skipped}
+        end,function()
+            local call=thread.get_hook_storage().re2_camera_end
+            if not call or call.scene~=state.scene or not owned(call.key) then return end
+            local phase=call.object:call('get_State')
+            -- updateCleanup can retry until all actors, costumes and fades finish.
+            if phase==camera_finish or name=='resetProcess' and phase==camera_setup then
+                state:finish(call.key,call.skipped)
+                camera_infos[call.key]=nil
+            end
         end)
     end
-    hook(performance,'skip',function(a) return intercept(owner('timeline',sdk.to_int64(a[2]))) end)
+    hook(performance,'skip',function(a)
+        local k=owner('timeline',sdk.to_int64(a[2]))
+        if intercept(k) then return block end
+        if owned(k) and state.scene.menu_owner==k then
+            local info=sdk.to_managed_object(a[2]):call('get_CurrentEventInfo')
+            if info and address(info)==camera_infos[k] and info:call('get_State')~=camera_skip then
+                thread.get_hook_storage().re2_camera_skip={info=info,scene=state.scene,key=k}
+            end
+        end
+    end,function()
+        local call=thread.get_hook_storage().re2_camera_skip
+        if call and call.scene==state.scene and owned(call.key) and call.info:call('get_State')==camera_skip then
+            call.scene.skipped_camera=call.key
+        end
+    end)
     hook(contents,'skip',function(a)
         if not next(camera_infos) then return end
         local obj=sdk.to_managed_object(a[2]):call('get_Performance')
         if obj then return intercept(owner('timeline',address(obj))) end
     end)
     hook(timeline,'skipEventPauseUI',function(a)
-        if not next(camera_infos) or state.applied then return end
+        if not next(camera_infos) then return end
         local mgr=sdk.to_managed_object(a[2])
-        if current_camera(mgr) then
-            menu_skip()
-            mgr:call('resumeEventPauseUI')
-            return block
+        local info,k=current_camera(mgr)
+        if not info or dispatching==k then return end
+        if state:host_menu(k) then
+            if state.scene.skipped_camera==k then return block end
+            if queued_camera and queued_camera.scene==state.scene and mgr:get_field('_SkipEvent')==true then
+                failed_skip_scene=nil
+                return block
+            end
+            failed_skip_scene=nil
+            queued_camera={scene=state.scene,info=address(info)}
+            return -- let the host's original menu run on this same invocation
         end
+        mgr:call('resumeEventPauseUI')
+        return block
     end)
 
     -- Observe native admission without altering its Boolean, player, prebiz or
@@ -212,23 +245,54 @@ local function install()
             if not state:admit(event,k) then return block end
         elseif phase==movie_play and owned(k) and not state.applied and failed_skip_scene~=state.scene and state:authorized()
             and obj:call('isEnablePause')==true then
-            apply(obj,'requestSkip')
+            if apply(obj,'requestSkip',k) and owned(k) and obj:call('get_CurrentPhase')==movie_play then
+                state.applied,failed_skip_scene=false,state.scene
+            end
         end
     end)
-    hook(player,'requestSkip',function(a) return intercept(owner('movie',sdk.to_int64(a[2]))) end)
+    hook(player,'requestSkip',function(a)
+        local k=owner('movie',sdk.to_int64(a[2]))
+        if intercept(k) then return block end
+        if owned(k) and state.scene.menu_owner==k then
+            local obj=sdk.to_managed_object(a[2])
+            if obj:call('get_CurrentPhase')==movie_play then
+                thread.get_hook_storage().re2_movie_skip={object=obj,scene=state.scene,key=k}
+            end
+        end
+    end,function()
+        local call=thread.get_hook_storage().re2_movie_skip
+        -- TDB70 requestSkip only transitions Play -> Refresh if the native
+        -- movie actually accepted the request. A void return alone is ambiguous.
+        if call and call.scene==state.scene and owned(call.key)
+            and call.object:call('get_CurrentPhase')==movie_refresh then call.scene.skipped_movie=call.key end
+    end)
     hook(movies,'requestSkipMovie',function(a)
-        if not next(bound_movies) or state.applied then return end
+        if not next(bound_movies) then return end
         local mgr=sdk.to_managed_object(a[2])
         local active=mgr:get_field('_StaticPlayer')
-        if active and owned(owner('movie',address(active))) then
-            if mgr:get_field('_IsOpenPauseUI') or mgr:get_field('_ExecPause') then
-                menu_skip()
-                mgr:call('requestResumeMovie')
-            end
-            return block
+        local k=active and owner('movie',address(active))
+        if not k or not owned(k) then return end
+        if mgr:get_field('_IsOpenPauseUI') or mgr:get_field('_ExecPause') then
+            if state:host_menu(k) then return end
+            mgr:call('requestResumeMovie')
+        end
+        return block
+    end)
+    hook(player,'doUpdateFinish',function(a)
+        local k=owner('movie',sdk.to_int64(a[2]))
+        if not bound_movies[k] then return end
+        local obj=sdk.to_managed_object(a[2])
+        if obj:call('get_CurrentPhase')==movie_finish then
+            thread.get_hook_storage().re2_movie_end={object=obj,key=k,scene=state.scene}
+        end
+    end,function()
+        local call=thread.get_hook_storage().re2_movie_end
+        if call and call.scene==state.scene and call.object:call('get_CurrentPhase')~=movie_finish then
+            state:finish(call.key,call.scene and call.scene.skipped_movie==call.key)
+            bound_movies[call.key]=nil
         end
     end)
-    for _,name in ipairs({'doUpdateFinish','doOnDestroy','requestCancel'}) do
+    for _,name in ipairs({'doOnDestroy','requestCancel'}) do
         hook(player,name,function(a)
             local k=owner('movie',sdk.to_int64(a[2]))
             state:finish(k); bound_movies[k]=nil
@@ -264,15 +328,27 @@ local function read(path)
 end
 local real, real_binding, native_guard, last_read, last_sent, last_at
 local stopped_attempt, last_release_check, last_peer_state
-local function guard_is_current(guard, pid, now)
-    return guard and guard.source=='steam_storage_guard' and guard.active==true and guard.game_pid==pid
-        and type(guard.at)=='number' and now>=guard.at and now-guard.at<=3
-end
 local function token(value)
     return type(value)=='string' and #value==32 and value:match('^[0-9a-f]+$')~=nil
 end
+local function read_scene_binding(scope, now)
+    if not scope then return nil end
+    if not scope.local_run_id then return read('re2_coop_native_save_guard.json') end
+    local session=read('re2_coop_local_session.json')
+    local peer=read('re2_coop_native_peer.json')
+    if not token(scope.local_run_id) or not session or not peer or session.schema~=1 or peer.schema~=1
+        or session.run_id~=scope.local_run_id or session.local_role~=scope.role or peer.role~=scope.role
+        or session.game_pid~=scope.game_pid or peer.game_pid~=scope.game_pid or session.revision~=peer.revision
+        or type(peer.at)~='number' or now<peer.at or now-peer.at>2 then return nil end
+    return {game_pid=peer.game_pid,local_role=peer.role,at=peer.at,run_id=session.run_id}
+end
+local function guard_is_current(guard, pid, now)
+    return guard and guard.game_pid==pid and type(guard.at)=='number' and now>=guard.at and now-guard.at<=3
+        and ((guard.local_role=='H' or guard.local_role=='G') and token(guard.run_id)
+            or guard.source=='steam_storage_guard' and guard.active==true)
+end
 local function same_guard(guard, binding)
-    return guard.run_id==binding.run_id and guard.campaign_namespace==binding.campaign_namespace
+    return guard.run_id==binding.run_id and guard.local_role==binding.local_role and guard.campaign_namespace==binding.campaign_namespace
 end
 local down={}
 local function pressed(vk)
@@ -282,31 +358,26 @@ local function pressed(vk)
     return edge
 end
 local function overlay(s)
-    local peer=state:peer()
     local simulated=state.scope.simulated
     local label=simulated and 'Simulierter Gast' or 'Koop'
     local lines={label..'  |  '..s.event..'  # '..s.occurrence}
     local guest_help
     if stopped_attempt==state.scope.attempt_id and not simulated then
         lines[#lines+1]='Kampagne angehalten. Beide Spieler müssen RE2 neu starten.'
+    elseif s.phase=='ended' then
+        lines[#lines+1]='Eigene Szene beendet. Warte auf den Partner für die nächste Szene ...'
     elseif s.phase=='waiting' then
         lines[#lines+1]=state.link and 'Warte auf den zweiten Spieler ...' or 'Verbindung unterbrochen. Warte auf den Partner ...'
         guest_help='F2 Gast ankommen lassen'
-    elseif state:incoming() then
-        lines[#lines+1]='Partner möchte überspringen. Esc → Überspringen → Leertaste: Ja   /   F8: Nein'
     elseif failed_skip_scene==s then
-        lines[#lines+1]=state:authorized() and 'RE2 konnte die Szene nicht überspringen.  Esc → Überspringen oder F6 Erneut versuchen'
-            or 'RE2 konnte die Szene nicht überspringen.  Warte auf gültige Zustimmung …'
-    elseif state:authorized() or state.applied then lines[#lines+1]='Beide haben dem Überspringen zugestimmt.'
-    elseif s.decision=='request' and not (peer and peer.vote==s.vote and peer.decision=='decline') then
-        lines[#lines+1]='Überspringen angefragt. Warte auf die Antwort ...'
-        guest_help='Gast antwortet:  F2 Ja  /  F3 Nein'
-    elseif s.decision=='decline' or peer and peer.vote==s.vote and peer.decision=='decline' then
-        lines[#lines+1]='Abgelehnt. Die Szene läuft weiter.  Esc → Überspringen: erneut anfragen'
-        guest_help='F4 Gast fragt Überspringen an'
+        lines[#lines+1]=state.scope.role=='H' and 'Überspringen fehlgeschlagen. Erneut im Spielmenü wählen.'
+            or 'Überspringen fehlgeschlagen. F6 für einen neuen Versuch.'
+    elseif state.scope.role=='G' then
+        lines[#lines+1]='Der Host entscheidet über das Überspringen.'
+    elseif s.menu_owner then
+        lines[#lines+1]='RE2 verarbeitet die Auswahl des Hosts.'
     else
-        lines[#lines+1]='Esc → Überspringen → Leertaste: Partner fragen'
-        guest_help='F4 Gast fragt Überspringen an'
+        lines[#lines+1]='Host: Esc → Überspringen → Leertaste'
     end
     local replay_hint=simulated and sim.replay_hint and sim.replay_hint()
     if replay_hint then lines[#lines+1]='Replay · '..replay_hint..' · F10 beenden'
@@ -325,17 +396,18 @@ re.on_pre_application_entry('UpdateBehavior',function()
         last_read=clock
         local received=read('re2_coop_cutscene_peer.json')
         real=nil
-        native_guard=(received or real_binding) and read('re2_coop_native_save_guard.json')
         local now=os.time()
+        native_guard=read_scene_binding(received or real_binding,now)
         if model.document(received,now,false) and guard_is_current(native_guard,received.game_pid,now) then
             local same_attempt=real_binding and real_binding.attempt_id==received.attempt_id
                 and real_binding.game_pid==received.game_pid and real_binding.role==received.role
             if not same_attempt or same_guard(native_guard,real_binding) then
                 real=received
                 real_binding=nil
-                if token(native_guard.run_id) and token(native_guard.campaign_namespace) then
+                if token(native_guard.run_id) and (native_guard.local_role==received.role or token(native_guard.campaign_namespace)) then
                     real_binding={game_pid=received.game_pid,attempt_id=received.attempt_id,role=received.role,
-                        run_id=native_guard.run_id,campaign_namespace=native_guard.campaign_namespace}
+                        run_id=native_guard.run_id,local_run_id=received.local_run_id,local_role=native_guard.local_role,
+                        campaign_namespace=native_guard.campaign_namespace}
                 end
             end
         end
@@ -352,12 +424,12 @@ re.on_pre_application_entry('UpdateBehavior',function()
     end
     local generation=state.counts
     -- A matching local save namespace keeps the camera gate available during
-    -- a peer read gap. It cannot count as the partner's arrival or vote.
+    -- a peer read gap. It cannot count as the partner's arrival or completion.
     local local_campaign=real_binding and guard_is_current(native_guard,real_binding.game_pid,os.time())
         and same_guard(native_guard,real_binding)
     state:connect(doc,simulation_ended,local_campaign)
     local scope=state.scope
-    if not doc and scope and not scope.simulated and state.scene and stopped_attempt~=scope.attempt_id
+    if (not doc or not doc.peer) and scope and not scope.simulated and state.scene and stopped_attempt~=scope.attempt_id
         and last_release_check~=os.time() then
         last_release_check=os.time()
         local report=read('re2_coop_campaign_release_status.json')
@@ -367,12 +439,15 @@ re.on_pre_application_entry('UpdateBehavior',function()
             if type(last)=='table' and last.phase=='failed' then stopped_attempt=scope.attempt_id end
         end
     end
+    if scope and not scope.simulated and stopped_attempt==scope.attempt_id then
+        state.link,doc=nil,nil
+    end
     if state.counts~=generation then
         bound_movies,camera_infos,pending_by_thread={},{},{}
         queued_camera,failed_skip_scene=nil,nil
         last_sent,last_peer_state=nil,nil
     end
-    local request,yes,no=pressed(0x75),pressed(0x76),pressed(0x77)
+    local retry_pressed=pressed(0x75)
     local s=state.scene
     if not s then return end
     if doc and not doc.simulated then
@@ -383,12 +458,7 @@ re.on_pre_application_entry('UpdateBehavior',function()
         end
     end
     local retry=false
-    if yes~=no and state:incoming() then state:answer(yes)
-    elseif (request or menu_retry_scene==s) and not yes and not no then
-        if failed_skip_scene==s and state:authorized() then failed_skip_scene,retry=nil,true
-        elseif request then state:request() end
-    end
-    menu_retry_scene=nil
+    if retry_pressed and failed_skip_scene==s and state:authorized() then failed_skip_scene,retry=nil,true end
     local applied,error_message=pcall(apply_camera_skip,retry)
     if not applied then log.error('RE2_COOP_CUTSCENE camera skip: '..tostring(error_message)) end
     if not doc then return end
@@ -410,7 +480,8 @@ end)
 local hud_failed=false
 re.on_frame(function()
     local scene=state.scene
-    if not scene or scene.phase=='ended' then return end
+    if not scene then return end
+    if scene.phase=='ended' and not next(state.deferred) and stopped_attempt~=state.scope.attempt_id then return end
     local drawn,err=pcall(overlay,scene)
     if not drawn and not hud_failed then log.warn('RE2_COOP_CUTSCENE HUD: '..tostring(err)) end
     hud_failed=not drawn

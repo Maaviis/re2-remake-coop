@@ -104,7 +104,8 @@ def check_cutscene_state(state):
             or type(state["occurrence"]) is not int or not 1 <= state["occurrence"] <= MAX_SAFE_INTEGER
             or state["phase"] not in ("waiting", "playing", "ended")
             or type(state["vote"]) is not int or not 0 <= state["vote"] <= MAX_SAFE_INTEGER
-            or state["decision"] not in ("none", "request", "accept", "decline")
+            or state["decision"] not in ("none", "request", "accept", "decline", "host_skipped")
+            or state["decision"] == "host_skipped" and (state["phase"] != "ended" or state["vote"] != 1)
             or (state["vote"] == 0) != (state["decision"] == "none")):
         raise ProtocolError("invalid native cutscene state")
 
@@ -231,6 +232,8 @@ def _check_message(message, *, steam_pose):
                 raise ProtocolError("invalid cutscene observation age")
             if message["state"] is not None:
                 check_cutscene_state(message["state"])
+                if message["state"]["decision"] == "host_skipped" and message["role"] != "H":
+                    raise ProtocolError("only host can report a completed skip")
     elif kind == "lobby_state":
         from lobby_sync import validate_state
         _check_authority(message, 1)

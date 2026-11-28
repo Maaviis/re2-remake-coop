@@ -4,7 +4,7 @@ local function integer(x, min)
     return type(x) == 'number' and x % 1 == 0 and x >= min and x <= 0x7fffffff
 end
 local phases = {waiting=true, playing=true, ended=true}
-local decisions = {none=true, request=true, accept=true, decline=true}
+local decisions = {none=true, request=true, accept=true, decline=true,host_skipped=true}
 function M.document(d, now, simulated)
     return type(d)=='table' and d.schema==1 and integer(d.game_pid,1)
         and (d.role=='H' or d.role=='G') and type(d.attempt_id)=='string'
@@ -17,6 +17,7 @@ local function valid_peer(p)
     return type(p)=='table' and type(p.event)=='string' and #p.event<=32 and p.event:match('^evt_%d+$')
         and integer(p.occurrence,1) and phases[p.phase] and decisions[p.decision] and integer(p.vote,0)
         and ((p.vote==0)==(p.decision=='none'))
+        and (p.decision~='host_skipped' or p.phase=='ended' and p.vote==1)
 end
 M.valid_peer=valid_peer
 function M.new(clock)
@@ -35,13 +36,6 @@ function M.new(clock)
         self.link=doc
         local scope=self.scope
         self.local_campaign=scope~=nil and (scope.simulated==true or local_campaign==true)
-        local s,p=self.scene,self:peer()
-        if s and p and s.decision=='request' and p.vote==s.vote and p.decision=='decline' then
-            s.decision='decline'
-        elseif s and p and s.menu_vote==s.vote and p.vote==s.vote and self:incoming() then
-            -- Crossed menu selections: the guest answers the host's matching round.
-            self:answer(true)
-        end
     end
     function self:track_new()
         return self.link~=nil or self.local_campaign
@@ -98,49 +92,30 @@ function M.new(clock)
         end
         return s.phase=='playing'
     end
-    function self:finish(owner)
+    function self:host_menu(owner)
+        local s=self.scene
+        if self.scope and self.scope.role=='H' and self.owners[owner] and s.phase=='playing'
+            and (not s.menu_owner or s.menu_owner==owner) then
+            s.menu_owner=owner
+            return true
+        end
+        return false
+    end
+    function self:finish(owner,native_skipped)
         self.deferred[owner]=nil
         if not self.owners[owner] then return end
-        self.owners[owner]=nil
-        if not next(self.owners) then self.scene.phase='ended' end
-    end
-    local function is_incoming(p)
         local s=self.scene
-        if not p or s.phase~='playing' or p.phase~='playing' or p.decision~='request' then return false end
-        return p.vote>s.vote or (p.vote==s.vote and s.decision=='request' and self.scope.role=='G')
-    end
-    function self:incoming()
-        return is_incoming(self:peer())
+        if s.menu_owner==owner and native_skipped==true then s.skip_completed=true end
+        self.owners[owner]=nil
+        if not next(self.owners) then
+            s.phase='ended'
+            if s.skip_completed then s.vote,s.decision=1,'host_skipped' end
+        end
     end
     function self:authorized()
-        local p,s=self:peer(),self.scene
-        return p~=nil and s.phase=='playing' and (p.phase=='playing' or p.phase=='ended') and s.vote==p.vote
-            and (s.decision=='request' and p.decision=='accept' or s.decision=='accept' and p.decision=='request')
-    end
-    function self:request()
-        local p,s=self:peer(),self.scene
-        if not p or p.phase~='playing' or s.phase~='playing' or self.applied or self:incoming() or self:authorized() then return end
-        if s.decision=='request' and (p.decision~='decline' or p.vote~=s.vote) then return end
-        s.vote,s.decision=math.max(s.vote,p.vote)+1,'request'
-    end
-    function self:answer(yes)
         local p=self:peer()
-        if is_incoming(p) then
-            self.scene.vote,self.scene.decision=p.vote,yes and 'accept' or 'decline'
-        end
-    end
-    function self:menu_skip()
-        local s,p=self.scene,self:peer()
-        if not p or self.applied or s.phase~='playing' then return end
-        if self:incoming() then
-            self:answer(true)
-        elseif p.phase=='waiting' and s.vote==0 then
-            -- The host can already be playing while the guest still advertises arrival.
-            s.vote,s.decision,s.menu_vote=1,'request',1
-        elseif p.phase=='playing' and not self:authorized() then
-            self:request()
-            if s.decision=='request' then s.menu_vote=s.vote end
-        end
+        return p~=nil and self.scope.role=='G' and self.scene.phase=='playing'
+            and p.phase=='ended' and p.decision=='host_skipped'
     end
     return self
 end

@@ -38,81 +38,62 @@ assert(simulation:record()==nil and simulation:admit('evt_20001','timeline:1'),
 local host,guest,sync = start()
 assert(host:admit('evt_20001','movie:2'))
 assert(host:record().occurrence==1)
-host:request(); sync()
-assert(guest:incoming() and not guest:authorized() and not host:authorized())
-guest:answer(false); sync()
-assert(host:record().decision=='decline','requester must acknowledge a decline so either player can initiate again')
-assert(not host:authorized() and not guest:authorized())
-host:request(); sync(); assert(guest:incoming())
-guest:answer(true); sync()
-assert(host:authorized() and guest:authorized())
+assert(not guest:host_menu('movie:8'), 'guest cannot initiate a skip')
+assert(host:host_menu('timeline:1')); sync()
+assert(not guest:authorized() and host:record().decision=='none')
+host:finish('movie:2', true); sync()
+assert(not guest:authorized() and host:record().phase=='playing')
+host:finish('timeline:1', true); sync()
+assert(guest:authorized() and host:record().decision=='host_skipped')
+assert(not host:admit('evt_20002','timeline:2') and host:record().event=='evt_20001',
+    'hold the next host scene until the guest finishes')
+local terminal=host:record()
+guest:connect(nil); assert(not guest:authorized())
+guest:connect(doc('G',terminal)); assert(guest:authorized())
 guest:finish('movie:8'); sync()
-assert(guest:record().phase=='ended' and host:authorized())
-host:finish('movie:2'); assert(host:record().phase=='playing')
-host:finish('timeline:1'); assert(host:record().phase=='ended')
-assert(not host:admit('evt_20001','timeline:1'))
-assert(host:record().occurrence==2 and host:record().vote==0)
-host:connect(nil); assert(not host:admit('evt_20001','timeline:1'))
-host:finish('timeline:1')
-assert(host:admit('evt_20002','timeline:4'))
-host,guest,sync = start()
-host:request(); guest:request(); sync()
-assert(not host:incoming() and guest:incoming() and not host:authorized() and not guest:authorized())
-guest:answer(true); sync()
-assert(host:authorized() and guest:authorized())
-host:connect(nil); assert(not host:authorized())
-local same = host:record()
-host:connect(doc('H',{event='evt_20002',occurrence=1,phase='playing',vote=same.vote,decision='accept'}))
-assert(not host:authorized())
-print('Paired camera/movie admission, second-person decisions, repeat and disconnect passed')
-do
-    local now = 1234
-    local guest = mod.new(function()
-        local sampled = now
-        if now == 1236 then now = 1237 end
-        return sampled
-    end)
-    local peer = {event='evt_20001', occurrence=1, phase='playing', vote=1, decision='request'}
-    guest:connect(doc('G', peer))
-    assert(guest:admit('evt_20001', 'movie:8'))
-    now = 1236
-    guest:answer(true)
-    local answer = guest:record()
-    assert(answer.vote == 1 and answer.decision == 'accept' and not guest:authorized(),
-        'answer the request sampled at the lease boundary and recheck freshness before skipping')
-end
-for _,guest_first in ipairs({false,true}) do
-    host,guest,sync=start()
-    local first,second=host,guest
-    if guest_first then first,second=guest,host end
-    first:menu_skip(); first:menu_skip(); sync()
-    assert(second:incoming() and not first:authorized() and not second:authorized())
-    second:menu_skip(); sync()
-    assert(first:authorized() and second:authorized() and first:record().vote==1)
-end
+assert(guest:record().decision=='none')
+assert(not host:admit('evt_20001','timeline:1') and host:record().occurrence==2)
+sync(); assert(not guest:admit('evt_20001','movie:8')); sync()
+assert(host:admit('evt_20001','timeline:1')); sync(); assert(guest:admit('evt_20001','movie:8'))
+guest:connect(doc('G',terminal)); assert(not guest:authorized(), 'stale occurrence')
 host,guest,sync=start()
-guest:menu_skip(); host:menu_skip(); sync(); sync()
-assert(host:authorized() and guest:authorized() and guest:record().decision=='accept',
-    'crossed native menu choices must complete the same vote')
+assert(host:host_menu('timeline:1'))
+host:finish('timeline:1',false); sync()
+assert(not guest:authorized() and host:record().decision=='none', 'ignored native request followed by a natural end')
 host,guest,sync=start()
-host:menu_skip(); sync(); guest:answer(false); sync()
-guest:menu_skip(); sync()
-assert(host:incoming() and not host:authorized(), 'a declined menu choice cannot approve a later round')
-host:menu_skip(); sync(); assert(guest:authorized())
-host,guest,sync = start()
-host:request(); sync(); guest:answer(true); sync()
-guest:finish('movie:8')
-assert(not guest:admit('evt_20002','timeline:2') and guest:record().decision=='accept'
-    and guest:record().phase=='ended', 'a rapid next scene must retain the second vote for the requester')
-sync(); assert(host:authorized()); host:finish('timeline:1'); sync()
-assert(not guest:admit('evt_20002','timeline:2') and guest:record().event=='evt_20002')
-sync(); assert(host:admit('evt_20002','movie:5'))
+host:finish('timeline:1',true); sync()
+assert(not guest:authorized(), 'native teardown alone cannot stand in for the host menu choice')
+local lease=doc('G',terminal)
+local now=1234
+local boundary=mod.new(function() return now end)
+boundary:connect(lease); assert(boundary:admit('evt_20001','movie:8') and boundary:authorized())
+now=1237; assert(not boundary:authorized(), 'recheck host completion lease at dispatch')
 host,guest,sync = pair()
 assert(not host:admit('evt_20001','timeline:1')); sync()
 assert(not guest:admit('evt_20001','movie:8')); sync()
 assert(host:admit('evt_20001','timeline:1')); host:finish('timeline:1'); sync()
 assert(guest:admit('evt_20001','movie:8'), 'a short host occurrence still witnesses the committed start')
-print('Back-to-back scenes retain terminal evidence and the accepted vote')
+for _,fast in ipairs({'H','G'}) do
+    host,guest,sync=start()
+    local first,second=host,guest
+    local first_key,second_key='timeline:1','movie:8'
+    if fast=='G' then first,second=guest,host; first_key,second_key=second_key,first_key end
+    assert(host:host_menu('timeline:1'))
+    first:finish(first_key,true)
+    for _=1,6 do
+        sync()
+        assert(not first:admit('evt_20002','car') and first:record().phase=='ended')
+    end
+    second:finish(second_key,true)
+    -- The faster peer may never receive the other's ended packet. Its next
+    -- matching arrival still acknowledges the previous scene.
+    if fast=='H' then guest:connect(doc('G',host:record())) else host:connect(doc('H',guest:record())) end
+    assert(not second:admit('evt_20002','car'))
+    sync();first:admit('evt_20002','car');sync()
+    assert(host:admit('evt_20002','car'));sync()
+    assert(guest:admit('evt_20002','car') and guest:record().decision=='none')
+end
+print('Back-to-back scenes acknowledged after either host or guest finished first')
 host,guest,sync = start()
 host:finish('timeline:1'); guest:finish('movie:8'); sync()
 host:connect(nil,false,true)
@@ -157,9 +138,9 @@ local function type_of(name)
 end
 local function definition(name)
     local d=type_of(name)
-    local values={EV000=20000,PreStart=2,Standby=3,PlayStart=4,Play=5,Kick=6,Request=7,Wait=0}
+    local values={EV000=20000,PreStart=2,Standby=3,PlayStart=4,Play=5,Kick=6,Request=7,Wait=0,Setup=0,SKIP=3,Refresh=11,Finish=7,Cleanup=6}
     if name:match('EventOrder$') then values.Play=1 end
-    if name:match('Phase$') then values.Play=8 end
+    if name:match('Phase$') then values.Play=8;values.Finish=12 end
     function d:get_fields()
         return {{is_static=function() return true end,get_name=function() return 'EV000' end,get_data=function() return 20000 end}}
     end
@@ -184,6 +165,7 @@ sdk={find_type_definition=function(name) defs[name]=defs[name] or definition(nam
     get_tdb_version=function() return 70 end,PreHookResult={CALL_ORIGINAL=1,SKIP_ORIGINAL=2},
     hook=function(method,pre,post) hooks[method.key]={pre,post} end}
 local function invoke(t,method,obj,orig,...)
+    local outer=storage;storage={}
     local h=hooks[t..'.'..method]
     local result=314
     if not h or h[1]({0,obj,...})~=2 then
@@ -191,6 +173,7 @@ local function invoke(t,method,obj,orig,...)
         if orig then result=orig() end
     end
     if h then result=h[2](result) end
+    storage=outer
     return result
 end
 local function object(t,address,fields)
@@ -223,12 +206,12 @@ fs={read=function() return '' end}
 json={load_file=function() return nil end,dump_file=function() error('simulator must not publish real records') end}
 local hud_warnings=0
 log={info=function() end,error=function(msg) error(msg) end,warn=function() hud_warnings=hud_warnings+1 end}
-local sim_on,cross_clock_boundary=false,false
+local sim_on,cross_clock_boundary,sim_role=false,false,'H'
 package.loaded['re2_coop.cutscene_test_peer']={
     poll=function(real)
         if sim_on and not real then
             if cross_clock_boundary then wall=wall+1; cross_clock_boundary=false end
-            local d=doc('H',received); d.simulated=true; d.at=os.time(); return d
+            local d=doc(sim_role,received); d.simulated=true; d.at=os.time(); return d
         end
     end,publish=function(r) publication=r end}
 local ok=pcall(dofile,'reframework/autorun/re2_coop_cutscenes.lua')
@@ -294,82 +277,36 @@ tick();content_update();content_update()
 assert(calls.playStart==2 and t_fields.get_State==5,'partner arrival releases the original audiovisual start exactly once')
 received.phase='playing';frame()
 local playing_text=hud_text()
-assert(playing_text:find('F4') and not playing_text:find('F2') and not playing_text:find('F3'),
-    'ordinary playback offers a guest skip request without showing vote keys')
-invoke(timeline,'skip',t); frame()
-assert(not calls.skip and publication.decision=='none','downstream dispatch cannot cast a menu vote')
+assert(not playing_text:find('F4') and not playing_text:find('F3'))
+invoke(timeline,'skip',t)
+assert(not calls.skip,'downstream dispatch cannot initiate the host decision')
 camera_fields._ActiveCameraEventInfo=info
-invoke(event_manager,'skipEventPauseUI',camera); frame()
-camera_fields._ActiveCameraEventInfo=nil
-assert(not calls.skip and publication.decision=='request')
-local voting_text=hud_text()
-assert(voting_text:find('F2 Ja',1,true) and voting_text:find('F3 Nein',1,true) and not voting_text:find('F4'),
-    'show guest vote controls only for an outstanding host request')
-received.vote,received.decision=1,'decline';frame();invoke(timeline,'updateProcess',t)
-assert(not calls.skip)
-keys[0x75]=true;tick();tick();keys[0x75]=false;tick()
-assert(publication.vote==2 and publication.decision=='request','one F6 edge must work with the menu closed and no draw')
-received.vote,received.decision=2,'accept';frame()
-local accepted_text=hud_text()
-assert(not accepted_text:find('F2') and not accepted_text:find('F3') and not accepted_text:find('F4'))
-invoke(timeline,'updateProcess',t)
-assert(not calls.skip and not calls.skipEventPauseUI,'consent must not bypass the native camera event manager')
-camera_fields._ActiveCameraEventInfo=object(root..'timeline.PerformanceInfo',202,info_fields)
-tick()
-assert(not calls.skipEventPauseUI,'an unrelated active camera must not consume the vote')
-camera_fields._ActiveCameraEventInfo=info
-camera_fields.get_CameraEventEnableSkip=false
-tick()
-assert(not calls.skipEventPauseUI,'respect the native camera skip availability')
-camera_fields.get_CameraEventEnableSkip=true
-local logged_skip_errors,failed_dispatches=0,0
-local unexpected_error=log.error
-log.error=function(message)
-    if message:find('test native dispatch rejected',1,true) then logged_skip_errors=logged_skip_errors+1
-    else unexpected_error(message) end
-end
-camera_fields.skipEventPauseUI=function()
-    failed_dispatches=failed_dispatches+1
-    error('test native dispatch rejected')
-end
-tick();tick()
-assert(failed_dispatches==1 and logged_skip_errors==1 and calls.skipEventPauseUI==nil)
-assert(hud_text():find('F6 Erneut versuchen',1,true), 'native dispatch error must allow a deliberate retry')
-camera_fields.skipEventPauseUI=nil
-sim_on=false
-keys[0x75]=true;tick();keys[0x75]=false;tick()
-sim_on=true;tick()
-assert(calls.skipEventPauseUI==nil, 'an input during a receipt gap must not retry a native skip')
-keys[0x75]=true;tick();keys[0x75]=false;tick()
-tick();tick()
-assert(calls.skipEventPauseUI==1 and not calls.skip,'queue exactly one skip on the active native camera event')
-assert(publication.phase=='playing','a native request is not proof of scene completion')
-camera_fields._SkipEvent,camera_fields._PauseEvent,camera_fields._WwiseRequestExecEnd=true,true,true
+invoke(event_manager,'skipEventPauseUI',camera,function() camera_fields._SkipEvent=true end);frame()
+assert(calls.skipEventPauseUI==1 and not calls.resumeEventPauseUI and publication.decision=='none',
+    'run the actual host menu in place')
+camera_fields._PauseEvent,camera_fields._WwiseRequestExecEnd=true,true
 camera_fields._ExecPause,camera_fields._CurrentPauseState=true,5
 info_fields.get_Skiped=false
 content_fields.get_IsPause=true
 content_fields.skip=function()
-    if failed_dispatches==1 then
-        failed_dispatches=failed_dispatches+1
-        error('test native dispatch rejected')
-    end
     invoke(contents,'skip',content,function()
         content_fields.get_IsPause=false
-        invoke(timeline,'skip',t)
+        invoke(timeline,'skip',t,function() info_fields.get_State=3 end)
     end)
 end
 tick()
-assert(not calls.skip,'do not dispatch while the native audio pause transition runs')
+assert(not calls.skip, 'wait until the native audio pause transition completes')
 camera_fields._ExecPause,camera_fields._CurrentPauseState=false,0
+camera_fields._ActiveCameraEventInfo=object(root..'timeline.PerformanceInfo',202,info_fields)
+tick();assert(not calls.skip, 'an unrelated camera must not consume the pending dispatch')
+camera_fields._ActiveCameraEventInfo=info
 tick();tick()
-assert(not calls.skip and failed_dispatches==2 and logged_skip_errors==2,
-    'a failed contents skip must remain queued without being repeated every tick')
-keys[0x75]=true;tick();keys[0x75]=false;tick()
-log.error=unexpected_error
-assert(calls.skip==2 and content_fields.get_IsPause==false,
-    'dispatch once through the paused contents if the native manager leaves it pending')
-assert(publication.phase=='playing','wait for native teardown after content dispatch')
-invoke(timeline,'cancelProcess',t);frame(); assert(publication.phase=='ended')
+assert(calls.skip==2 and publication.phase=='playing' and publication.decision=='none')
+t_fields.get_State=6
+invoke(timeline,'updateCleanup',t);frame()
+assert(publication.phase=='playing','cleanup can return early while actors or fades are still running')
+invoke(timeline,'updateCleanup',t,function() t_fields.get_State=7 end);frame()
+assert(publication.phase=='ended' and publication.decision=='host_skipped')
 local m=object(manager,91,{})
 local mf={get_CurrentPhase=6,isEnablePause=true}
 local mp=object(player,111,mf)
@@ -382,22 +319,25 @@ invoke(player,'update',other); invoke(player,'update',mp); frame()
 assert(calls.update==2 and publication.occurrence==2 and publication.phase=='waiting')
 received.occurrence,received.phase,received.vote,received.decision=2,'waiting',0,'none';frame()
 invoke(player,'update',mp);assert(calls.update==3)
-received.phase,received.vote,received.decision='playing',1,'request';frame()
+received.phase='playing';frame()
+mf.get_CurrentPhase=8
 invoke(player,'requestSkip',mp);frame()
-assert(publication.decision=='none' and not calls.requestSkip,'movie playback cannot confirm for the player')
+assert(not calls.requestSkip and publication.decision=='none')
 local movie_menu=object(manager,92,{_StaticPlayer=mp,_IsOpenPauseUI=true})
 invoke(manager,'requestSkipMovie',object(manager,93,{_StaticPlayer=other,_IsOpenPauseUI=true}));frame()
-assert(publication.decision=='none','another movie must not confirm the current vote')
+assert(publication.decision=='none')
 invoke(manager,'requestSkipMovie',object(manager,94,{_StaticPlayer=mp,_IsOpenPauseUI=false}));frame()
-assert(publication.decision=='none','a manager callback outside the pause menu cannot confirm')
-invoke(manager,'requestSkipMovie',movie_menu);frame()
-assert(publication.decision=='accept' and publication.vote==1 and calls.requestResumeMovie==1)
-mf.get_CurrentPhase=8
-invoke(player,'update',mp);invoke(player,'update',mp)
-assert(calls.requestSkip==1,'apply the approved movie skip exactly once')
-mf.get_CurrentPhase=6
-print('Normal autorun respects native return values, targets, camera type, controls and one-shot skip')
+invoke(player,'requestSkip',mp);assert(not calls.requestSkip)
+invoke(manager,'requestSkipMovie',movie_menu,function()
+    invoke(player,'requestSkip',mp,function() mf.get_CurrentPhase=11 end)
+end);frame()
+assert(calls.requestSkip==1 and not calls.requestResumeMovie and publication.decision=='none')
+mf.get_CurrentPhase=12
 invoke(player,'doUpdateFinish',mp);frame()
+assert(publication.phase=='playing','native finish can still be pending')
+invoke(player,'doUpdateFinish',mp,function() mf.get_CurrentPhase=0 end);frame()
+assert(publication.phase=='ended' and publication.decision=='host_skipped')
+mf.get_CurrentPhase=6
 received.phase='ended';frame()
 local function forward()
     return invoke(player,'requestPlayWithPlayer',other,nil,mp,'native onplay','native onfinish') and 1
@@ -410,6 +350,82 @@ assert(calls.update==count+1 and publication.occurrence==3,
 received.occurrence,received.phase=3,'waiting';frame()
 invoke(player,'update',other)
 assert(calls.update==count+2)
+mf.get_CurrentPhase=8
+local paused_forwarded=object(manager,95,{_StaticPlayer=other,_IsOpenPauseUI=true})
+invoke(manager,'requestSkipMovie',paused_forwarded,function() invoke(player,'requestSkip',other) end)
+mf.get_CurrentPhase=12
+invoke(player,'doUpdateFinish',other,function() mf.get_CurrentPhase=0 end);tick()
+assert(publication.phase=='ended' and publication.decision=='none',
+    'native movie ignored the host request: natural finish cannot authorize a guest skip')
+
+-- Guest control and fresh terminal receipts on the native camera and movie entry points.
+sim_role='G';received={event='evt_20000',occurrence=1,phase='playing',vote=0,decision='none'}
+tick();t_fields.get_State=4;info_fields.get_Skiped=false
+content_update();tick()
+local menu_count=calls.skipEventPauseUI
+invoke(event_manager,'skipEventPauseUI',camera);tick()
+assert(calls.skipEventPauseUI==menu_count and calls.resumeEventPauseUI==1 and publication.decision=='none')
+for _,record in ipairs({{'playing',1,'request',1},{'ended',0,'none',1},{'ended',1,'host_skipped',2}}) do
+    received.phase,received.vote,received.decision,received.occurrence=table.unpack(record)
+    tick();assert(calls.skipEventPauseUI==menu_count)
+end
+received.occurrence=1
+camera_fields.get_CameraEventEnableSkip=false
+tick();assert(calls.skipEventPauseUI==menu_count,'respect native skip availability')
+camera_fields.get_CameraEventEnableSkip=true
+local unexpected_error=log.error
+local errors=0
+camera_fields.skipEventPauseUI=function() error('test native dispatch rejected') end
+log.error=function(message)
+    if message:find('test native dispatch rejected',1,true) then errors=errors+1 else unexpected_error(message) end
+end
+tick();tick();assert(errors==1, 'a failing native skip must not spin')
+camera_fields.skipEventPauseUI=function()
+    invoke(event_manager,'skipEventPauseUI',camera,function() camera_fields._SkipEvent=true end)
+end
+camera_fields._SkipEvent=false
+sim_on=false;keys[0x75]=true;tick();keys[0x75]=false;tick()
+sim_on=true;tick();assert(calls.skipEventPauseUI==menu_count, 'an input during a receipt gap must not retry')
+camera_fields._ExecPause=true
+keys[0x75]=true;tick();keys[0x75]=false;tick();tick()
+assert(calls.skipEventPauseUI==menu_count+1,'apply the host completion once')
+local previous_content_skip=content_fields.skip
+local old_skips=calls.skip
+content_fields.get_IsPause=true
+content_fields.skip=function() error('test native dispatch rejected') end
+-- Hold the native audio transition for a fresh guest attempt until the callback
+-- can be exercised independently of the initial manager request.
+do
+    camera_fields._ExecPause=false
+    tick();tick()
+    assert(errors==2 and calls.skip==old_skips)
+    content_fields.skip=previous_content_skip
+    keys[0x75]=true;tick();keys[0x75]=false;tick()
+    assert(calls.skip==old_skips+2 and not content_fields.get_IsPause)
+end
+log.error=unexpected_error
+invoke(timeline,'cancelProcess',t,function() t_fields.get_State=7 end)
+tick()
+mf.get_CurrentPhase=6
+invoke(manager,'requestPlayAndFinishEvent',m,function() return 1 end,mp,1,20000)
+invoke(player,'update',mp)
+received.occurrence,received.phase,received.vote,received.decision=2,'playing',0,'none'
+tick();invoke(player,'update',mp);mf.get_CurrentPhase=8
+local skip_count=calls.requestSkip
+local movie_count=calls.requestSkipMovie
+invoke(manager,'requestSkipMovie',movie_menu);invoke(player,'requestSkip',mp);tick()
+assert(calls.requestSkipMovie==movie_count and calls.requestResumeMovie==1 and calls.requestSkip==skip_count)
+received.phase,received.vote,received.decision='ended',1,'host_skipped';tick()
+invoke(player,'update',mp);invoke(player,'update',mp)
+assert(calls.requestSkip==skip_count+1 and hud_text():find('F6'), 'recognize a native no-op and offer one explicit retry')
+mf.requestSkip=function() invoke(player,'requestSkip',mp,function() mf.get_CurrentPhase=11 end) end
+keys[0x75]=true;tick();keys[0x75]=false;tick()
+invoke(player,'update',mp);invoke(player,'update',mp)
+assert(calls.requestSkip==skip_count+2)
+mf.get_CurrentPhase=12
+invoke(player,'doUpdateFinish',mp,function() mf.get_CurrentPhase=0 end);tick()
+assert(publication.phase=='ended' and publication.decision=='none')
+mf.get_CurrentPhase=6
 
 -- The real bridge may briefly publish no peer document while RE2 still owns
 -- the same native campaign namespace. Exercise both the movie binding and the
@@ -459,10 +475,18 @@ files['re2_coop_campaign_release_status.json']=failure
 read_receipts(); drawn={}; draw()
 assert(not table.concat(drawn,' '):find('Kampagne angehalten',1,true))
 failure.attempt_id=real.attempt_id; wall=wall+1
+files[peer_path]=real; real.at,real.peer=wall,nil;binding.at=wall
 read_receipts(); drawn={}; draw()
 assert(table.concat(drawn,' '):find('Kampagne angehalten',1,true),
     'a terminal release failure for this actual attempt must show recovery instructions')
-invoke(player,'doUpdateFinish',new_movie)
+real.peer={event='evt_20000',occurrence=1,phase='ended',decision='host_skipped',vote=1}
+mf.get_CurrentPhase=8;read_receipts()
+local stopped_skips=calls.requestSkip
+invoke(player,'update',new_movie)
+assert(calls.requestSkip==stopped_skips,'terminal release failure cannot be revived by a later receipt')
+count=count+1
+mf.get_CurrentPhase=12
+invoke(player,'doUpdateFinish',new_movie,function() mf.get_CurrentPhase=0 end);mf.get_CurrentPhase=6
 files[peer_path]=nil;binding.campaign_namespace=string.rep('c',32);read_receipts()
 local next_movie=object(player,114,mf)
 invoke(manager,'requestPlayAndFinishEvent',m,function() return 1 end,next_movie,1,20000)
@@ -473,3 +497,37 @@ local another_movie=object(player,115,mf)
 invoke(manager,'requestPlayAndFinishEvent',m,function() return 1 end,another_movie,1,20000)
 invoke(player,'update',another_movie)
 assert(calls.update==count+3,'an old bridge attempt cannot adopt a different native save namespace')
+
+
+-- Consumer local-save sessions have a native membership receipt and no guard.
+files[guard_path]=nil
+real=doc('G',{event='evt_20000',occurrence=1,phase='waiting',vote=0,decision='none'})
+real.attempt_id,real.at,real.local_run_id=string.rep('e',32),wall,string.rep('5',32)
+files[peer_path]=real
+files['re2_coop_local_session.json']={schema=1,local_role='G',revision=4,game_pid=13,run_id=real.local_run_id}
+local membership={schema=1,role='G',revision=4,game_pid=13,at=wall}
+files['re2_coop_native_peer.json']=membership
+read_receipts()
+local local_movie=object(player,116,mf)
+count=calls.update
+invoke(manager,'requestPlayAndFinishEvent',m,function() return 1 end,local_movie,1,20000)
+invoke(player,'update',local_movie);read_receipts()
+assert(calls.update==count and emitted.attempt_id==real.attempt_id and emitted.phase=='waiting')
+real.peer.phase='playing';read_receipts();invoke(player,'update',local_movie)
+assert(calls.update==count+1)
+mf.get_CurrentPhase=8
+skip_count=calls.requestSkip
+local local_menu=object(manager,96,{_StaticPlayer=local_movie,_IsOpenPauseUI=true})
+invoke(manager,'requestSkipMovie',local_menu);invoke(player,'update',local_movie)
+assert(calls.requestSkip==skip_count)
+real.peer.phase,real.peer.vote,real.peer.decision='ended',1,'host_skipped'
+membership.revision=5;read_receipts();invoke(player,'update',local_movie)
+assert(calls.requestSkip==skip_count, 'reject a completed host skip from a different native membership')
+membership.revision=4;read_receipts()
+mf.requestSkip=function() invoke(player,'requestSkip',local_movie,function() mf.get_CurrentPhase=11 end) end
+invoke(player,'update',local_movie);invoke(player,'update',local_movie)
+assert(calls.requestSkip==skip_count+1)
+mf.get_CurrentPhase=12
+invoke(player,'doUpdateFinish',local_movie,function() mf.get_CurrentPhase=0 end);read_receipts()
+assert(emitted.phase=='ended' and emitted.decision=='none' and emitted.attempt_id==real.attempt_id)
+print('Native host completion and local-save guest follow passed for the packaged Lua entry point')
