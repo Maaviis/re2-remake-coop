@@ -8,6 +8,22 @@
 4. Bei Stillstand für beide Rollen Szene, lokale Uhrzeit samt Zeitzone, letzten Tastendruck, Bild, Ton und Reaktion auf Eingabe festhalten. Gemeinsame Zeitleiste und REFramework-Logs vor dem Neustart sichern. Ein Stand des Diagnosekanals allein belegt keine Spielsteuerung.
 5. Auf beiden PCs die ursprünglichen privaten Spielstände gegen ihre Sicherung prüfen, separat den erwarteten Autosave des isolierten Hosts dokumentieren. Drei erfolgreiche vollständige Durchläufe mit demselben Paket belegen den stabilen Vergleichsstand. Der Host-Skip erhält erst danach einen eigenen Kandidaten und eine eigene Abnahme.
 
+
+### Zusatzprüfung für die Partnerdarstellung
+
+Die Schritte 1–5 oben bleiben der Abnahmelauf für native Szenen. In einem separaten Versuch öffnet **nur der Gast** während des Trucker-Intros und der Autofahrt jeweils das native Pausenmenü und bestätigt Überspringen. Erwartet werden fortgesetzte Wiedergabe mit Ton auf beiden PCs, ein geschlossenes Gastmenü und danach unabhängige Steuerung. Der Host lässt die Szene laufen. Gemeinsames Überspringen ist deaktiviert.
+
+An der Tankstelle die folgenden Aktionen erst als Host, dann als Gast durchführen. Beide Perspektiven mit derselben Aktion vergleichen.
+
+| Aktion | Beobachtung am anderen PC |
+|---|---|
+| Fünf Sekunden stehen, gehen, laufen, anhalten und erneut losgehen | Idle läuft weiter. Beim Wechsel bleiben Figur und Animationsfortschritt sichtbar. Auf harte Neustarts, eingefrorene Schritte und Lücken achten. |
+| Den Körper drehen, dann stehen bleiben und den Kopf beim Zielen bewegen | Körper und Kopf getrennt beobachten. Kameraschwenk, tatsächliche Kopfbewegung und Waffenrichtung getrennt bewerten. |
+| Leon nach der Autofahrt ansehen, den Laden betreten und wieder ansehen | Rollen, Kostüm, Kopf und Haare vergleichen. Bei einer Lücke Szene und Uhrzeit festhalten. Im Kampagnenmodus darf keine Diagnosepuppe erscheinen. |
+| VP70 ziehen und wegstecken, Taschenlampe an- und ausschalten, wenn die Szene es erlaubt | Griff und Lampe müssen der Hand folgen. Lichtkegel, Lampengehäuse und Schatten getrennt beobachten. Ein weggesteckter Gegenstand muss verschwinden. Bei anderen Waffen den genauen Namen angeben. |
+
+Der erste gemeldete Zwei-PC-Lauf auf `78e3748` zeigte den Partner. Die Tester bewerteten die Animation mit 4/10 und meldeten Standbilder, fehlende Gegenstände und fehlenden Ton. Die gemeinsame Zeitleiste enthält auf beiden Rollen dieselbe Buildkennung und wiederholte Wechsel zwischen sichtbarer Figur, Überblendung und ausstehender nativer Rücklesung. Aus diesen Meldungen lässt sich die Dauer eines sichtbaren Rucklers nicht bestimmen. Das Referenz-ZIP hat SHA-256 `aa16a0ca1fdde87a5091ffaab37f1444c61f74f380cba646944c231675eed61c`. Drei vollständige erfolgreiche Durchläufe desselben Builds stehen aus. Für die getrennte Erfassung nativer Spielergeräusche siehe [Audioaufnahme](PLAYER_AUDIO_CAPTURE.md).
+
 ## Historischer Vergleich · Phase A
 
 Ziel ist eine belastbare Lobbyprüfung. Die erste neue Version ändert ausschließlich die Verarbeitung bereits abgelöster Gast-Begrüßungen beim Host. Der Nachweis für diesen Fehler ist ein Protokolltest. Es gibt bisher keinen Beleg dafür, dass eure beiden Abstürze dieselbe Ursache hatten.
