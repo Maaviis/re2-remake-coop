@@ -1,4 +1,12 @@
-# Entwicklungsregeln während der Stabilisierung
+# Minimum Viable Coop (MVC)
+
+Maßstab für eine Freigabe ist eine gemeinsam spielbare Kampagne auf zwei PCs. Die erste Abnahme umfasst Lobbybeitritt, identischen Kampagnenstart, Bewegung beider Figuren, sichtbaren Mitspieler, native Szenen und die Rückkehr zur Steuerung. Zusätzliche Funktionen mit wiederkehrenden Blockern vereinfachen oder entfernen. Umfang und Testergebnisse pro Build ausweisen.
+
+Der Host besitzt den Kampagnenfortschritt. Der normale Steam-Start verwendet die nativen lokalen RE2-Spielstände des Hosts. Im Verbraucherpaket darf der Spielstart auf keinem PC einen separaten Koop-Spielstandordner suchen, anlegen, prüfen oder freigeben. Der Gast startet mit der Auswahl des Hosts. Die Freigabe benötigt auf beiden Seiten eine aktuelle Beobachtung derselben Spielwelt. Private Gastspielstände müssen bei Verbindungsverlust geschützt bleiben.
+
+Bei einem synchronisierten Skip bedient ausschließlich der Host die native Überspringen-Funktion. Der Gast folgt dem bestätigten Ende genau dieser Szene im selben Startversuch. Der Nachweis für eine erfolgreiche Zwei-PC-Abnahme umfasst Bild, Ton und selbständige Steuerung auf beiden PCs. Jede dieser Verhaltensänderungen erhält eigene Regressionstests und eigene Commits. Ein gemeinsames Testpaket ist möglich.
+
+## Entwicklungsregeln während der Stabilisierung
 
 Der Dev-Lead koordiniert die Abnahme mit Maavi. Für Laufzeitänderungen gilt während des Feature-Freeze die Reihenfolge Lobby, Kampagnenstart, native Zwischensequenzen, optionaler synchronisierter Skip. Der Stabilitätsplan und die Testmatrix liegen in [docs/testing/STABILITY_RECOVERY.md](docs/testing/STABILITY_RECOVERY.md) und [docs/testing/TWO_PC_REGRESSION.md](docs/testing/TWO_PC_REGRESSION.md).
 
