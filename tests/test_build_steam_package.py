@@ -22,6 +22,7 @@ class SteamPackageBuildTests(unittest.TestCase):
         names.update({
             'runtime/python.exe', 'runtime/python313.dll', 'runtime/python313.zip', 'runtime/python313._pth',
             'runtime/extra.pyd', 'third-party/REFramework-LICENSE.txt', 'third-party/NOTICE.md',
+            'reframework/diagnostics/re2_coop_cutscene_sync_experiment.lua',
         })
         self.payload = {name: ('fixture:' + name).encode('utf-8') for name in names}
         for name, content in self.payload.items():

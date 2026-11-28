@@ -1,6 +1,10 @@
 # Cutscene-Aufnahme und Replay
 
-## Zu zweit aufzeichnen
+## Aktueller Steam-Kandidat
+
+Beim Test mit nativer Szenenwiedergabe zeichnet der Host die gemeinsame Sitzungszeitleiste auf. Der Szenen-Recorder und die Wiedergabe über das Szenen-HUD sind in diesem Paket deaktiviert. Vorhandene `scene-*.jsonl` können von früheren Starts stammen. Ihre Build- und Versuchskennung vor dem Vergleich prüfen. Ein vorhandenes Replay lässt sich mit `session_replay.py <Aufnahme>` offline auswerten. Die Abnahme des aktuellen Pakets erfolgt über [den nativen Zwei-PC-Test](TWO_PC_REGRESSION.md).
+
+## Aufzeichnung in früheren Builds mit aktiver Szenensteuerung
 
 Auf beiden PCs denselben Steam-Build installieren und die Koop-Kampagne normal starten. Der Host zeichnet während der freigegebenen Szenensynchronisierung automatisch auf. Der Gast braucht dafür keinen zusätzlichen Schalter. Bei einem Fehler Szene, Hostaktion und Uhrzeit merken.
 
@@ -8,7 +12,7 @@ Im RE2-Spielordner des Hosts liegt die Aufnahme neben der gemeinsamen Zeitleiste
 
 Eine Datei umfasst eine Szene und deren Auftreten innerhalb eines Startversuchs. Bei einer Änderung der Bindung oder einem fehlenden lokalen Szenenbeleg beginnt der nächste belegte Abschnitt in einer eigenen Datei. Grenzen je Abschnitt sind zehn Minuten und 180 Zustandswechsel, je Bridge-Prozess 128 Dateien. Vollständige Zeilen einer abgebrochenen Aufnahme bleiben lesbar. Der Bericht gibt für diesen Fall `partial` aus. Frühere reine Textlogs enthalten die erforderlichen Zeit- und Lückenbelege nur teilweise.
 
-## Mit simuliertem Gast wiedergeben
+## Historischer Ablauf für kompatible Versuchsbuilds mit Replay-HUD
 
 1. Einen geschützten Solotest in einer leeren Host-Lobby starten. Die Solokampagne verwendet Leon A auf Normal. Ein Replay braucht dieselbe erreichbare Szene und dasselbe Auftreten. Für den ersten Introtest bei der Trucker-Szene auf die Ankunft des Gasts warten.
 2. PowerShell im RE2-Spielordner öffnen. Den Pfad zur Aufnahme einsetzen. Die erste Zeile zeigt aufgezeichnete Hostaktionen und Gastantworten, die zweite aktiviert genau diese Aufnahme für den gerade laufenden Solostart.
