@@ -59,6 +59,13 @@ local function new_observer()
     local env
     env = setmetatable({
         require = function(name)
+            if name == 're2_coop.sample_clock' then
+                local module=dofile('reframework/autorun/re2_coop/sample_clock.lua')
+                return {new=function(interval)
+                    fixture.uptime=0
+                    return module.new(interval,function() return fixture.uptime end)
+                end}
+            end
             if name == "re2_coop.held_equipment" then
                 local held = dofile("reframework/autorun/re2_coop/held_equipment.lua")
                 held.capture = function() return fixture.equipment end
@@ -91,7 +98,10 @@ local function new_observer()
         re = {
             on_pre_application_entry = function(name, callback)
                 assert(name == "UpdateBehavior")
-                fixture.update = callback
+                fixture.update = function()
+                    fixture.uptime=fixture.uptime+(fixture.frame_seconds or 1/120)
+                    callback()
+                end
             end,
         },
         fs = {read = function(filename)
@@ -133,6 +143,17 @@ end
 
 local function sample(fixture)
     for _ = 1, 6 do fixture.update() end
+end
+
+for _,fps in ipairs({30,60,120}) do
+    local fixture=new_observer()
+    fixture.frame_seconds=1/fps
+    for frame=1,fps*10 do
+        fixture.now=100+math.floor(frame/fps)
+        fixture.position.x=frame
+        fixture.update()
+    end
+    assert(#fixture.written==200, 'the production observer must sample movement at 20 Hz at '..fps..' FPS')
 end
 
 -- Re-reading the lease must still notice replacement, withdrawal and expiry on every call.

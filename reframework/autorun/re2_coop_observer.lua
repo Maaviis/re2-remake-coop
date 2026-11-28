@@ -3,7 +3,7 @@
 
 local campaign = require("re2_coop.campaign_pose_scope")
 local held = require("re2_coop.held_equipment")
-local frames = 0
+local sample_clock = require('re2_coop.sample_clock').new(0.05)
 local sequence = 0
 local run_id = tostring({})
 local last_position = nil
@@ -133,7 +133,7 @@ local function native_body(manager)
 end
 
 local body_at, body_attempt, body_player, body_scene, sampled_body
-local function read_pose()
+local function read_pose(sampled_at)
     local manager = sdk.get_managed_singleton(sdk.game_namespace("PlayerManager"))
     local player = manager and manager:call("get_CurrentPlayer")
     local context, scoped = campaign_context(player)
@@ -155,11 +155,12 @@ local function read_pose()
         local ok_head, q = pcall(native_head, manager)
         head = ok_head and q or nil
         local now = os.time()
-        if not equipment_at or frames-equipment_at >= 12 or body_attempt ~= context.attempt_id
+        if not equipment_at or sampled_at < equipment_at or sampled_at-equipment_at >= 0.2
+            or body_attempt ~= context.attempt_id
             or body_scene ~= context.scene or body_player ~= context.player then
             local found = held.capture(player)
             current_equipment = found and next(found) and found or nil
-            equipment_at = frames
+            equipment_at = sampled_at
         end
         if body_at ~= now or body_attempt ~= context.attempt_id or body_scene ~= context.scene or body_player ~= context.player then
             local ok, id = pcall(native_body, manager)
@@ -175,10 +176,10 @@ local function read_pose()
     return xyz, quaternion, unit, motion_ok and motion or nil, context, head, context and current_equipment
 end
 
-local function observe()
+local function observe(sampled_at)
     if reframework:get_game_name() ~= "re2" then return end
     local now = os.time()
-    local xyz, quaternion, unit, motion, context, head, equipment = read_pose()
+    local xyz, quaternion, unit, motion, context, head, equipment = read_pose(sampled_at)
     if not context then equipment_at, current_equipment = nil, nil end
     local attempt, area = context and context.attempt_id, context and context.area
     local available = xyz ~= nil
@@ -232,9 +233,9 @@ local function observe()
 end
 
 re.on_pre_application_entry("UpdateBehavior", function()
-    frames = frames + 1
-    if frames % 6 ~= 0 then return end
-    local ok, err = pcall(observe)
+    local due, at = sample_clock()
+    if not due then return end
+    local ok, err = pcall(observe, at)
     if not ok then log.info("RE2_COOP_OBSERVER error: " .. tostring(err)) end
 end)
 

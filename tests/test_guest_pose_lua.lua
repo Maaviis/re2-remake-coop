@@ -61,6 +61,16 @@ local function fixture(with_avatar)
     local env
     env = setmetatable({
         require = function(name)
+            if name == 're2_coop.sample_clock' then
+                local module=dofile('reframework/autorun/re2_coop/sample_clock.lua')
+                return {new=function(interval)
+                    f.uptime=0
+                    return module.new(interval,function()
+                        if f.clock_unavailable then error('native uptime unavailable') end
+                        return f.uptime
+                    end)
+                end}
+            end
             if name == "re2_coop.held_equipment" then return dofile("reframework/autorun/re2_coop/held_equipment.lua") end
             if with_avatar and name == "re2_coop.campaign_avatar" then
                 return {
@@ -203,7 +213,10 @@ local function fixture(with_avatar)
         re = {
             on_pre_application_entry = function(name, callback)
                 assert(name == "UpdateBehavior")
-                f.update = callback
+                f.update = function()
+                    f.uptime=f.uptime+(f.frame_seconds or 1/120)
+                    callback()
+                end
             end,
             on_frame = function(callback) f.draw = callback end,
             on_draw_ui = function(callback) f.ui = callback end,
@@ -217,6 +230,7 @@ local function fixture(with_avatar)
             if filename == "re2_coop_native_peer.json" then return f.peer and "peer" or nil end
             if filename == "re2_coop_observer.json" then return f.observer and "observer" or nil end
             assert(filename == "re2_coop_guest_pose.json")
+            f.marker_reads=(f.marker_reads or 0)+1
             if f.bad_read then error("invalid file") end
             return "fixture"
         end},
@@ -607,6 +621,21 @@ local function campaign_peer(role, with_avatar)
     return guest
 end
 
+do
+    local guest=campaign_peer('G',true)
+    guest.document.pose.motion={id=160}
+    guest.avatar_ready=true
+    render(guest);render(guest)
+    local advances,clears=guest.avatar_advances,guest.avatar_clears
+    guest.clock_unavailable=true
+    render(guest)
+    assert(guest.avatar_advances==advances and guest.avatar_clears==clears,
+        'an unavailable uptime must pause interpolation without destroying the visible actor')
+    guest.now=106
+    render(guest)
+    assert(guest.avatar_clears>clears, 'clock failure must not extend an expired peer lease')
+end
+
 for _, role in ipairs({'H', 'G'}) do
     local guest = campaign_peer(role)
     guest.guard.load_hold.phase = 'releasing'
@@ -848,4 +877,16 @@ render(guest)
 guest.update()
 assert(guest.created == 2, 'the next actual peer observation should restore the partner')
 print("ok - returning to an area requires a new peer observation, even if the old pose is still fresh")
+for _,fps in ipairs({30,60,120}) do
+    local timed=fixture()
+    timed.frame_seconds=1/fps
+    for frame=1,fps*10 do
+        timed.now=100+math.floor(frame/fps)
+        timed.document.written_at=timed.now
+        timed.update()
+    end
+    assert(timed.marker_reads==200,
+        'the production receiver must read current movement at 20 Hz at '..fps..' FPS')
+end
+print('ok - elapsed receiver cadence is independent of 30/60/120 FPS')
 print("27 Lua guest pose test groups, 0 failures")

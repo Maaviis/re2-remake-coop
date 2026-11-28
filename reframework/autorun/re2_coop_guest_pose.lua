@@ -20,7 +20,7 @@ local mannequin_base = "objectroot/setmodel/sm3x_artifactprops/sm32/sm32_256_man
     .. "sm32_256_mannequin01a_00ms"
 local mannequin_mesh = mannequin_base .. ".mesh"
 local mannequin_material = mannequin_base .. "_mat.mdf2"
-local updates = 0
+local sample_clock = require('re2_coop.sample_clock').new(0.05)
 local marker
 local test_enabled = false
 local mannequin_enabled = false
@@ -371,7 +371,7 @@ local function verify_test_pose(pose)
     campaign_verified = campaign_enabled()
 end
 
-local function update_avatar(player, pose, viewer_role)
+local function update_avatar(player, pose, viewer_role, sampled_at)
     if avatar_failed then
         if avatar_cleanup_error then clear_avatar() end
         return
@@ -383,7 +383,7 @@ local function update_avatar(player, pose, viewer_role)
         end
         return
     end
-    local ok, ready, reason = pcall(avatar.update, avatar, player, pose, viewer_role)
+    local ok, ready, reason = pcall(avatar.update, avatar, player, pose, viewer_role, sampled_at)
     local detail = ok and (reason or (ready and 'visible' or 'renderer_pending')) or tostring(ready)
     if detail ~= last_render_reason then
         last_render_reason = detail
@@ -398,7 +398,7 @@ local function update_avatar(player, pose, viewer_role)
     avatar_visible = ready
 end
 
-local function advance_avatar()
+local function advance_avatar(sampled_at)
     if not avatar_visible then return end
     local player = current_player()
     if not pose_is_fresh(accepted_pose) or not player or player:get_address() ~= local_player_address
@@ -406,12 +406,13 @@ local function advance_avatar()
         remove_test_object()
         return
     end
-    if avatar:advance() == false then
+    if not sampled_at then return end
+    if avatar:advance(sampled_at) == false then
         avatar_visible = false
     end
 end
 
-local function update_test(player, pose, sample_due, viewer_role)
+local function update_test(player, pose, sample_due, viewer_role, sampled_at)
     if not test_enabled and not campaign_enabled() then
         if remove_test_object() then accepted_pose = nil end
         local_player_address, local_scene_address = nil, nil
@@ -455,9 +456,9 @@ local function update_test(player, pose, sample_due, viewer_role)
     end
     if sample_due then
         apply_test_pose(pose, same_pose)
-        if playing_campaign then update_avatar(player, pose, viewer_role) end
+        if playing_campaign then update_avatar(player, pose, viewer_role, sampled_at) end
     elseif playing_campaign then
-        advance_avatar()
+        advance_avatar(sampled_at)
     end
 end
 
@@ -492,10 +493,9 @@ local function terminal_command(player)
 end
 
 re.on_pre_application_entry("UpdateBehavior", function()
-    updates = updates + 1
-    local sample_due = updates % 6 == 0
-    if not sample_due and pending_readback == nil then
-        local ok, err = pcall(advance_avatar)
+    local sample_due, sampled_at = sample_clock()
+    if not sampled_at or (not sample_due and pending_readback == nil) then
+        local ok, err = pcall(advance_avatar, sampled_at)
         if not ok then
             log.info("RE2_COOP_CAMPAIGN_AVATAR interpolation stopped: " .. tostring(err))
             remove_test_object()
@@ -543,7 +543,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
             if pose then viewer_role = scope.role end
         end
     end
-    local test_ok, err = pcall(update_test, ok and player or nil, pose, sample_due, viewer_role)
+    local test_ok, err = pcall(update_test, ok and player or nil, pose, sample_due, viewer_role, sampled_at)
     if not test_ok then
         if campaign_enabled() then campaign_retired = true end
         test_enabled = false
