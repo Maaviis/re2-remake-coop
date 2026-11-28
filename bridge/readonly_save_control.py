@@ -8,7 +8,7 @@ import secrets
 import sys
 import time
 
-from load_preflight import STAGED_LOAD_AGE, NativeSaveSource
+from load_preflight import STAGED_LOAD_AGE, LocalNewGameSource, NativeSaveSource
 from load_witness import _read_json
 from lobby_sync import write_json
 from protocol import v1
@@ -17,10 +17,10 @@ from steam_pose_bridge import SteamPipe
 from sync_model import state_digest
 from prepared_load_pause import held_pause
 from save_protection import (active_save_identity as _active_save_identity,
-                             read_save_protection, storage_guard_active as _storage_guard_active)
+                             read_save_protection, storage_guard_active as _storage_guard_active, verify_local_session)
 
 
-def read_active_guard(data, *, protected=False, allow_runtime=True, runtime_directory=None):
+def read_active_guard(data, *, protected=False, allow_runtime=True, runtime_directory=None, local_binding=None):
     # Lua publishes its status independently of the native guard. Re-read
     # both on a torn publication. Only a fully validated pair grants access.
     for attempt in range(2):
@@ -35,12 +35,19 @@ def read_active_guard(data, *, protected=False, allow_runtime=True, runtime_dire
                 or type(status.get("hooks")) is not int or status["hooks"] != 26
                 or type(status.get("at")) is not int or not 0 <= time.time() - status["at"] <= 3):
             raise ValueError("a fresh active Lua save/load guard with all required hooks is required")
-        if not protected:
+        if local_binding is not None:
+            scope, _ = read_connected_lobby(data)
+            verify_local_session(data, local_binding, scope)
+            binding = local_binding
+        elif not protected:
             return status
-        binding = read_save_protection(data, allow_runtime=allow_runtime, runtime_directory=runtime_directory)
+        else:
+            binding = read_save_protection(data, allow_runtime=allow_runtime, runtime_directory=runtime_directory)
         if status.get('protection_active') is True and status.get('protection') == binding:
             return status
     observed = status.get('protection')
+    if local_binding is not None:
+        raise ValueError('Lua has not confirmed this local campaign role')
     mismatch = 'Lua protection inactive'
     if isinstance(observed, dict):
         fields = [key for key in ('game_pid', 'run_id', 'campaign_namespace') if observed.get(key) != binding.get(key)]
@@ -88,11 +95,26 @@ def _prepared_lobby(data, *, require_campaign=False):
             "attempt_id": check["attempt_id"], "save_digest": check["save_digest"]}, selection
 
 
+def verify_steam_peer(pipe, scope):
+    expected_state = "owned" if scope["role"] == "H" else "joined"
+    if pipe.lobby_status() != expected_state or pipe.membership_revision() != scope["membership"]["revision"]:
+        raise ValueError("native Steam membership changed before the load")
+    peer = pipe.request(b"peer-status", pipe_name=pipe.lobby_name)
+    if peer not in (b"peer-ready", b"peer-ping-pending", b"peer-round-trip-verified"):
+        raise ValueError("a native Steam peer is required before the load")
+
+
 def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lobby=None,
         expected_game_pid=None, expected_role=None, checkpoint=None, expected_attempt=None, expected_preparation=None,
-        renew_preparation=None):
+        renew_preparation=None, local_binding=None):
+    local = local_binding is not None
+    if local and (not isinstance(key, dict) or checkpoint is not None or not load or allow_date is not None
+                  or prepared_lobby is not None or type(expected_game_pid) is not int or expected_role not in ('H', 'G')):
+        raise ValueError('local role policy requires a coordinated new game')
+    coordinated = local or prepared_lobby is not None
+    local_options = {'local_binding': local_binding} if local else {}
     status = read_active_guard(data, protected=True, allow_runtime=prepared_lobby is not None,
-                               runtime_directory=prepared_lobby)
+                               runtime_directory=prepared_lobby, **local_options)
     protection = status['protection']
     if require_receipt and not all(isinstance(status.get(field), str)
             for field in ("command_id", "command_error", "load_request_id")):
@@ -114,15 +136,16 @@ def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lo
         from lobby_sync import validate_new_game
 
         validate_new_game(key)
-        if (not load or prepared_lobby is None or expected_game_pid is None or status.get('new_game_supported') is not True
+        if (not load or not coordinated or expected_game_pid is None or status.get('new_game_supported') is not True
                 or type(status.get('allowed_load_calls')) is not int or status['allowed_load_calls'] != 0):
             raise ValueError('new game requires a pristine protected coordinated campaign')
         value['new_game'] = dict(key)
     elif not resuming:
         reference = SaveCatalog(data / "re2_coop_save_catalog.json", allow_date=allow_date).select(key)
         value['reference'] = {field: reference[field] for field in IDENTITY_FIELDS}
-    if prepared_lobby is not None:
-        prepared_lobby = Path(prepared_lobby)
+    if coordinated:
+        if not local:
+            prepared_lobby = Path(prepared_lobby)
         run_id = status.get("guard_run_id")
         if not load or not isinstance(run_id, str) or not 0 < len(run_id) <= 128:
             raise ValueError("prepared lobby loading requires --load and an updated native save probe")
@@ -143,10 +166,14 @@ def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lo
             raise ValueError("checkpoint selection differs from the prepared lobby")
         if direct and not new_game and not resuming:
             raise ValueError('Dieser Koop-Ordner ist nur für die neue Kampagne freigegeben.')
-        source = (NativeSaveSource(data, prepared_lobby, allow_date=None, campaign_binding=protection)
-                  if direct else NativeSaveSource(data, prepared_lobby, allow_date=allow_date, managed=new_game))
         pipe = SteamPipe(scope["game_pid"])
-        directory_identity = _active_save_identity(pipe, source.directory)
+        if local:
+            verify_local_session(data, local_binding, scope)
+            source = LocalNewGameSource(data, local_binding)
+        else:
+            source = (NativeSaveSource(data, prepared_lobby, allow_date=None, campaign_binding=protection)
+                      if direct else NativeSaveSource(data, prepared_lobby, allow_date=allow_date, managed=new_game))
+            directory_identity = _active_save_identity(pipe, source.directory)
         if resuming:
             def checked_receipt():
                 # Renew only the controller's original preparation. arm still
@@ -166,18 +193,18 @@ def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lo
             if new_game:
                 raise ValueError('new game intent differs from the prepared lobby')
             raise ValueError("local save bytes differ from the prepared lobby")
-        expected_state = "owned" if scope["role"] == "H" else "joined"
-        if pipe.lobby_status() != expected_state or pipe.membership_revision() != scope["membership"]["revision"]:
-            raise ValueError("native Steam membership changed before the load")
-        peer = pipe.request(b"peer-status", pipe_name=pipe.lobby_name)
-        if peer not in (b"peer-ready", b"peer-ping-pending", b"peer-round-trip-verified"):
-            raise ValueError("a native Steam peer is required before the load")
-        cloud = pipe.cloud_status()
-        if cloud not in ("cloud-app-disabled", "cloud-account-disabled"):
-            raise ValueError(f"RE2 Steam Cloud must be confirmed disabled before this test load ({cloud})")
-        if _active_save_identity(pipe, prepared_lobby) != directory_identity:
-            raise ValueError("the active Steam save directory changed during the comparison")
-        current_guard = read_active_guard(data, protected=True, runtime_directory=prepared_lobby)
+        verify_steam_peer(pipe, scope)
+        if not local:
+            cloud = pipe.cloud_status()
+            if cloud not in ("cloud-app-disabled", "cloud-account-disabled"):
+                raise ValueError(f"RE2 Steam Cloud must be confirmed disabled before this test load ({cloud})")
+            if _active_save_identity(pipe, prepared_lobby) != directory_identity:
+                raise ValueError("the active Steam save directory changed during the comparison")
+        current_guard = read_active_guard(data, protected=True, runtime_directory=prepared_lobby, **local_options)
+        if local:
+            from campaign_start import _native_load_ready
+            if not _native_load_ready(current_guard):
+                raise ValueError('local campaign requires the ready native title menu')
         if (current_guard.get('protection') != protection or current_guard.get("guard_run_id") != run_id
                 or type(current_guard.get("denied_loads")) is not int
                 or current_guard["denied_loads"] != 0
@@ -193,7 +220,7 @@ def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lo
             raise ValueError("prepared lobby changed while checking the save")
         # The PowerShell marker uses its original path spelling. Windows can
         # resolve that same directory differently once the ACL is applied.
-        if not _storage_guard_active(prepared_lobby):
+        if not local and not _storage_guard_active(prepared_lobby):
             raise ValueError("an active Windows save guard is required for this test load")
         if new_game and source.resolve_new_game(selected) != scope['save_digest']:
             raise ValueError('new game selection changed while checking the managed copy')
@@ -208,7 +235,7 @@ def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lo
     if load:
         value["load"] = True
     policy_path = data / "re2_coop_save_policy.json"
-    if prepared_lobby is not None:
+    if coordinated:
         try:
             previous = _read_json(policy_path, max_bytes=4096)
         except (OSError, ValueError):
@@ -223,14 +250,14 @@ def arm(data, key, allow_date, *, load=False, require_receipt=False, prepared_lo
     return value["id"]
 
 
-def wait_for_result(data, request_id, *, load, timeout, require_pause=False, stop=None):
+def wait_for_result(data, request_id, *, load, timeout, require_pause=False, stop=None, local_binding=None):
     deadline = time.monotonic() + timeout
     last_phase = None
     while (remaining := deadline - time.monotonic()) > 0:
         if stop is not None and stop.is_set():
             raise ValueError('local protected campaign attempt stopped')
         try:
-            status = read_active_guard(data, protected=True)
+            status = read_active_guard(data, protected=True, local_binding=local_binding)
         except (OSError, ValueError):
             # The probe can be between updates or still writing the JSON report.
             status = {}

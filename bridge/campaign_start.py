@@ -67,18 +67,29 @@ def prepare_runtime_campaign(data, transport, profile, stop, *, namespace=None, 
 
 
 def campaign_stage(data, game_pid, save_directory, allow_date, stop, *, expected_slot4=None, expected_role=None,
-                   sync_enemies=False, new_game_available=False, checkpoint_available=False):
+                   sync_enemies=False, new_game_available=False, checkpoint_available=False, local_binding=None):
     from readonly_save_control import arm, read_active_guard
     from save_catalog import SaveCatalog, saved_time
 
     worker = None
+    local_options = {}
+    if local_binding is not None:
+        from save_protection import validate_local_binding
+        validate_local_binding(local_binding)
+        if (local_binding['game_pid'] != game_pid or expected_role not in (None, local_binding['local_role'])
+                or save_directory is not None or allow_date is not None):
+            raise ValueError('local campaign starter does not match the active session')
+        expected_role = local_binding['local_role']
+        local_options['local_binding'] = dict(local_binding)
 
     def stage(slot=None, *, checkpoint=None, expected_attempt=None, expected_preparation=None,
               renew_preparation=None):
         nonlocal worker
         if worker is not None and worker.is_alive():
             raise ValueError('Der vorige Kampagnenversuch wird noch abgeschlossen.')
-        guard = read_active_guard(data, protected=True)
+        if local_options and (not isinstance(slot, dict) or checkpoint is not None):
+            raise ValueError('Dieser Kampagnenstarter unterstützt nur ein neues Spiel.')
+        guard = read_active_guard(data, protected=True, **local_options)
         if not _native_load_ready(guard):
             raise ValueError('RE2-Hauptmenue noch nicht ladebereit.')
         selected_date = allow_date
@@ -103,6 +114,7 @@ def campaign_stage(data, game_pid, save_directory, allow_date, stop, *, expected
                 reference = SaveCatalog(data / 're2_coop_save_catalog.json', allow_date=selected_date).select(slot)
         request = arm(data, slot, selected_date, load=True, require_receipt=True,
                       prepared_lobby=save_directory, expected_game_pid=game_pid, expected_role=expected_role,
+                      **local_options,
                       **({"checkpoint": checkpoint, "expected_attempt": expected_attempt,
                           "expected_preparation": expected_preparation,
                           "renew_preparation": renew_preparation} if resuming else {}))
@@ -111,6 +123,7 @@ def campaign_stage(data, game_pid, save_directory, allow_date, stop, *, expected
         role = scope.get('role') if isinstance(scope, dict) else None
         if (role not in ('H', 'G') or policy.get('id') != request or policy.get('schema') != (5 if resuming else 4 if new_game else 3)
                 or new_game and (policy.get('new_game') != slot or 'reference' in policy)
+                or local_options and policy.get('protection') != local_binding
                 or scope.get('game_pid') != game_pid or expected_role is not None and role != expected_role):
             raise ValueError('Die vorbereitete Ladeanforderung wurde ersetzt.')
         if resuming:
@@ -120,15 +133,19 @@ def campaign_stage(data, game_pid, save_directory, allow_date, stop, *, expected
             reference = checkpoint_save_reference(policy.get('reference')) if sync_enemies else None
         if reference is not None and any(reference.get(key) != value for key, value in policy['reference'].items()):
             raise ValueError('Die Spielstandauswahl hat sich vor dem Kampagnenstart geaendert.')
+        worker_options = dict(local_options)
+        if reference is not None:
+            worker_options['enemy_reference'] = reference
         worker = threading.Thread(target=_confirm_loaded_campaign, daemon=True,
                                   args=(data, game_pid, role.encode('ascii'), policy, save_directory, stop),
-                                  kwargs={'enemy_reference': reference} if reference is not None else {})
+                                  kwargs=worker_options)
         worker.start()
-        print('Geschuetzter Kampagnenstart vorgemerkt. Anfrage: ' + request, flush=True)
+        print('Kampagnenstart vorgemerkt. Anfrage: ' + request, flush=True)
         return request
 
     stage.supports_new_game = new_game_available is True and sync_enemies and expected_slot4 is None
-    stage.supports_checkpoint = checkpoint_available is True and sync_enemies and expected_slot4 is None
+    stage.supports_checkpoint = (local_binding is None and checkpoint_available is True
+                                 and sync_enemies and expected_slot4 is None)
     def wait():
         if worker is not None:
             worker.join()
@@ -144,16 +161,17 @@ def _native_load_ready(guard):
             and any(guard.get(key) is True for key in ('title_open', 'main_menu_busy', 'story_menu_busy')))
 
 
-def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop, *, enemy_reference=None):
+def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop, *, enemy_reference=None, local_binding=None):
     from pose_bridge import lock_data_directory
     from prepared_checkpoint import PreparedCheckpoint
-    from readonly_save_control import read_active_guard, wait_for_result
+    from readonly_save_control import read_active_guard, read_connected_lobby, verify_steam_peer, wait_for_result
     from save_protection import active_save_identity, storage_guard_active
     from steam_pose_bridge import SteamPipe
     from steam_snapshot_transfer import CampaignReleaseLink, confirm_prepared_checkpoint
 
     request_id = policy['id']
     scope = policy['lobby_load']
+    local_options = {'local_binding': local_binding} if local_binding is not None else {}
     expected_lobby = 'owned' if role == b'H' else 'joined'
     combat_stop = threading.Event()
     combat_worker = None
@@ -179,6 +197,18 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
             pass  # An unavailable diagnostic must never change release or rehold behavior.
 
     def verify_protection(transport):
+        if local_options:
+            current, _ = read_connected_lobby(data)
+            if (stop.is_set() or any(scope[k] != value for k, value in current.items())
+                    or policy.get('schema') != 4 or policy.get('protection') != local_binding
+                    or 'new_game' not in policy or enemy_reference is not None):
+                raise ValueError('Lokale Koop-Sitzung hat sich geändert.')
+            verify_steam_peer(transport, current)
+            guard = read_active_guard(data, protected=True, **local_options)
+            if (guard.get('guard_run_id') != scope['guard_run_id'] or guard.get('load_request_id') != request_id
+                    or guard.get('prepared_load') != {'scope': scope, 'new_game': policy['new_game']}):
+                raise ValueError('Der lokale Kampagnenstart hat sich geändert.')
+            return
         if (stop.is_set() or transport.lobby_status() != expected_lobby
                 or transport.membership_revision() != scope['membership']['revision']
                 or transport.cloud_status() not in ('cloud-app-disabled', 'cloud-account-disabled')
@@ -217,10 +247,10 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
     combat_pipe, combat_epoch = None, None
     try:
         record('waiting_for_native_pause')
-        wait_for_result(data, request_id, load=True, timeout=90, require_pause=True, stop=stop)
+        wait_for_result(data, request_id, load=True, timeout=90, require_pause=True, stop=stop, **local_options)
         record('reading_checkpoint')
         checkpoint_policy = policy if policy.get('schema') == 5 else None
-        witness = PreparedCheckpoint(data, game_pid, role.decode('ascii'), checkpoint_policy=checkpoint_policy)
+        witness = PreparedCheckpoint(data, game_pid, role.decode('ascii'), checkpoint_policy=checkpoint_policy, **local_options)
         deadline = time.monotonic() + 10
         # The native pause and the independent checkpoint reader publish on
         # different updates. Do not spend the first peer request on that gap.
@@ -250,7 +280,7 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
                 return
             record('verifying_resume_protection')
             verify_protected_resume()
-            if checkpoint_policy is not None:
+            if checkpoint_policy is not None or local_options:
                 witness.confirm(initial_checkpoint)
             release_id = report['release_id']
             link = CampaignReleaseLink(pipe, role, scope['session_id'], scope['attempt_id'], release_id)
@@ -260,6 +290,8 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
             if 'campaign_namespace' in policy.get('protection', {}):
                 from coop_checkpoint import campaign_archive_namespace
                 checkpoint_record.update(protection=policy['protection'], archive_namespace=campaign_archive_namespace(policy))
+            elif local_options:
+                checkpoint_record.update(protection=policy['protection'], archive_namespace=scope['attempt_id'])
             write_json(data / 're2_coop_campaign_checkpoint.json', checkpoint_record)
             resume = {**receipt, 'at': int(time.time()), 'lobby_load': scope}
             if policy.get('schema') == 4:
@@ -274,7 +306,7 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
                 checkpoint_worker.start()
             try:
                 _watch_campaign_release(data, link, receipt, scope['guard_run_id'], save_directory, stop,
-                                        record=record,
+                                        record=record, **local_options,
                                         start_combat=start_combat if combat_pipe is not None else None)
             finally:
                 combat_stop.set()
@@ -288,16 +320,18 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
             print('Kampagnenabgleich beendet: ' + str(exc), file=sys.stderr, flush=True)
 
 
-def _watch_campaign_release(data, link, receipt, guard_run_id, save_directory, stop, *, record, start_combat=None):
+def _watch_campaign_release(data, link, receipt, guard_run_id, save_directory, stop, *, record, start_combat=None,
+                            local_binding=None):
     from readonly_save_control import read_active_guard
 
     deadline = time.monotonic() + 20
     paired = False
     peer_seen = False
     combat = None
+    options = {'local_binding': local_binding} if local_binding is not None else {}
     while not stop.is_set():
         try:
-            guard = read_active_guard(data, protected=True, runtime_directory=save_directory)
+            guard = read_active_guard(data, protected=True, runtime_directory=save_directory, **options)
         except (OSError, ValueError) as exc:
             record('guard_unavailable', str(exc))
             guard = {}

@@ -10,6 +10,28 @@ import time
 from load_witness import _read_json
 
 
+def validate_local_binding(binding):
+    if (not isinstance(binding, dict) or set(binding) != {'game_pid', 'run_id', 'local_role'}
+            or type(binding['game_pid']) is not int or not 0 < binding['game_pid'] <= 0xffffffff
+            or not isinstance(binding['run_id'], str) or not re.fullmatch('[0-9a-f]{32}', binding['run_id'])
+            or binding['local_role'] not in ('H', 'G')):
+        raise ValueError('invalid local campaign role binding')
+
+
+def verify_local_session(data, binding, scope):
+    """Verify the role lease against this connected lobby and its current membership."""
+    validate_local_binding(binding)
+    session = _read_json(data / 're2_coop_local_session.json', max_bytes=2048)
+    revision = scope['membership']['revision']
+    if (type(revision) is not int or not 0 < revision <= 0xffffffff
+            or not isinstance(scope['session_id'], str) or not re.fullmatch('[0-9a-f]{32}', scope['session_id'])
+            or scope['game_pid'] != binding['game_pid'] or scope['role'] != binding['local_role']
+            or not isinstance(session, dict) or type(session.get('schema')) is not int
+            or type(session.get('game_pid')) is not int or type(session.get('revision')) is not int
+            or session != {**binding, 'schema': 1, 'revision': revision, 'session_id': scope['session_id']}):
+        raise ValueError('local campaign role no longer belongs to this Steam lobby')
+
+
 def _valid_receipt(value, source, now):
     return (isinstance(value, dict) and type(value.get('schema')) is int and value['schema'] == 1
             and value.get('source') == source and value.get('active') is True
