@@ -32,6 +32,30 @@ def valid_body_model(value):
     return isinstance(value, str) and re.fullmatch(r"pl[01]0[0-9]{2}", value) is not None
 
 
+def valid_held_equipment(value):
+    if not isinstance(value, dict) or not value or value.keys() - {"weapon", "flashlight"}:
+        return False
+    for slot, part in value.items():
+        fields = {"joint", "p", "q", "s"}
+        if slot == "flashlight":
+            fields.add("lit")
+        if not isinstance(part, dict) or set(part) != fields:
+            return False
+        joint = part["joint"]
+        if not isinstance(joint, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,48}", joint):
+            return False
+        if slot == "flashlight" and (joint != "l_weapon" or type(part["lit"]) is not bool):
+            return False
+        if not valid_head_rotation(part["q"]):
+            return False
+        for field, lower, upper in (("p", -2, 2), ("s", 0.05, 4)):
+            vector = part[field]
+            if not isinstance(vector, list) or len(vector) != 3 or any(
+                    type(n) not in (int, float) or not lower <= n <= upper for n in vector):
+                return False
+    return True
+
+
 def valid_motion(motion):
     if not isinstance(motion, dict) or set(motion) != {"bank", "id", "name", "frame", "end_frame"}:
         return False
@@ -96,6 +120,8 @@ def read_sample(path, *, require_fresh=False):
         raise ValueError("invalid observed head rotation")
     if "body_model" in sample and ("campaign_area" not in sample or not valid_body_model(sample["body_model"])):
         raise ValueError("invalid observed body model")
+    if "equipment" in sample and ("campaign_area" not in sample or not valid_held_equipment(sample["equipment"])):
+        raise ValueError("invalid observed held equipment")
     if sample.get("available") is False:
         if sample.get("position") is not None or sample.get("rotation") is not None:
             raise ValueError("unavailable observer sample contains a pose")
@@ -131,6 +157,8 @@ def player_proposal(player_id, sample):
         proposal["value"]["head_rotation"] = sample["head_rotation"]
     if "body_model" in sample and "campaign_area" in sample:
         proposal["value"]["body_model"] = sample["body_model"]
+    if "equipment" in sample and "campaign_area" in sample:
+        proposal["value"]["equipment"] = sample["equipment"]
     if "campaign_area" in sample:
         proposal["value"]["campaign_area"] = sample["campaign_area"]
     return proposal

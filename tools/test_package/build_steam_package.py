@@ -28,6 +28,7 @@ LOBBY_FILES = (
     'reframework/autorun/re2_coop/cutscene_test_peer.lua',
     'reframework/autorun/re2_coop/scene_replay.lua',
     'reframework/autorun/re2_coop/campaign_avatar.lua',
+    'reframework/autorun/re2_coop/held_equipment.lua',
     'reframework/autorun/re2_coop/campaign_pose_scope.lua',
     'reframework/autorun/re2_coop_campaign_enemies.lua',
     'reframework/autorun/re2_coop/door_state.lua',

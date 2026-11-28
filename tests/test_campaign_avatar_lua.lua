@@ -136,6 +136,16 @@ local function fixture(scenario, preview)
         return part.object
     end
     local env = setmetatable({
+        require=function(name)
+            assert(name=="re2_coop.held_equipment")
+            return {new=function() return {
+                update=function(_, parent, gear, visible, source)
+                    assert(parent and visible and source==player)
+                    f.held=gear
+                end,
+                clear=function() f.held=nil end,
+            } end}
+        end,
         sdk={
             get_tdb_version=function() return 70 end,
             typeof=function(name) return name end,
@@ -207,6 +217,20 @@ local function fixture(scenario, preview)
         return f.instance:update(player,f.pose,viewer_role or (preview and 'H' or 'G'))
     end
     return f
+end
+
+do
+    local f=fixture(0,false)
+    f.pose.equipment={weapon={joint='r_weapon'}}
+    for _=1,5 do f.update() end
+    assert(f.held==f.pose.equipment, 'visible avatar must receive scoped held equipment')
+    f.pose.equipment=nil
+    f.update()
+    assert(f.held==nil, 'empty hands must clear the visible attachment')
+    f.pose.equipment={flashlight={lit=true}}
+    f.update()
+    f.instance:clear()
+    assert(f.held==nil, 'scene cleanup must release the held item')
 end
 
 do

@@ -13,6 +13,7 @@ import time
 
 from observer import MAX_OBSERVATION_AGE, valid_head_rotation, valid_body_model, valid_campaign_area, valid_campaign_attempt, valid_motion
 from protocol.v1 import MAX_SAFE_INTEGER
+from observer import valid_held_equipment
 from wire import follow_replica
 
 
@@ -55,6 +56,8 @@ def _pose(value):
                 pose["head_rotation"] = value["head_rotation"]
             if valid_body_model(value.get("body_model")):
                 pose["body_model"] = value["body_model"]
+            if valid_held_equipment(value.get("equipment")):
+                pose["equipment"] = value["equipment"]
             pose["observer_run_id"] = run
             pose["observer_sequence"] = sequence
     return pose

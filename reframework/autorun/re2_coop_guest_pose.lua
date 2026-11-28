@@ -2,6 +2,7 @@
 if reframework:get_game_name() ~= "re2" then return end
 
 local campaign = require("re2_coop.campaign_pose_scope")
+local held = require("re2_coop.held_equipment")
 local avatar_ok, avatar_module = pcall(require, "re2_coop.campaign_avatar")
 local avatar
 if avatar_ok and type(avatar_module) == "table" and type(avatar_module.new) == "function"
@@ -100,6 +101,7 @@ local function read_marker()
         observer_sequence = data.pose.observer_sequence,
         motion = motion,
         body_model = data.pose.body_model,
+        equipment = type(data.pose.equipment) == "table" and data.pose.equipment or nil,
         head_rotation = valid_vector(data.pose.head_rotation, 4) and data.pose.head_rotation or nil,
         rotation = {x = x, y = y, z = z, w = w},
         origin = Vector3f.new(position[1], position[2], position[3]),
@@ -230,6 +232,7 @@ local function validate_test_pose(pose)
         local same_head = head == previous or (head and previous and head[1]==previous[1] and head[2]==previous[2]
             and head[3]==previous[3] and head[4]==previous[4])
         if pose.sequence == accepted_pose.sequence and (not same_head or not same_pose or pose.body_model ~= accepted_pose.body_model
+            or not held.same(pose.equipment, accepted_pose.equipment)
             or not same_motion(pose.motion, accepted_pose.motion)) then
             return nil, "remote pose changed at the same sequence"
         end

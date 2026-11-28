@@ -61,6 +61,7 @@ local function fixture(with_avatar)
     local env
     env = setmetatable({
         require = function(name)
+            if name == "re2_coop.held_equipment" then return dofile("reframework/autorun/re2_coop/held_equipment.lua") end
             if with_avatar and name == "re2_coop.campaign_avatar" then
                 return {
                     valid_motion = function(candidate) return type(candidate) == "table" and candidate.id == 160 end,
@@ -707,6 +708,7 @@ do
     local guest = campaign_peer('G', true)
     guest.document.pose.motion = {bank=1000,id=160,name='source_idle',frame=8,end_frame=48}
     guest.guard.load_hold.phase = 'releasing'
+    guest.document.pose.equipment = {weapon={joint='r_weapon',p={0,0,0},q={0,0,0,1},s={1,1,1}}}
     render(guest)
     assert(guest.avatar_updates==0)
     render(guest)
@@ -721,6 +723,7 @@ do
     guest.avatar_ready = true
     render(guest)
     assert(guest.avatar_pose.motion.name=='source_idle' and guest.mesh_components==0)
+    assert(guest.avatar_pose.equipment.weapon.joint=='r_weapon')
     local previous_advances=guest.avatar_advances
     guest.update()
     guest.update()

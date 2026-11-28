@@ -90,6 +90,24 @@ local function flashlight(_,condition,root)
         s=vector(t:call('get_LocalScale')),lit=lit}
 end
 local readers={weapon=weapon,flashlight=flashlight}
+-- Only compare the fields that the pose protocol carries. JSON object key order
+-- differs between the observer and the bridge.
+function M.same(a,b)
+    if a==b then return true end
+    for slot in pairs(readers) do
+        local x,y=a and a[slot],b and b[slot]
+        if x~=y then
+            if not valid(slot,x) or not valid(slot,y) or x.joint~=y.joint or x.lit~=y.lit then return false end
+            for _,key in ipairs({'p','q','s'}) do
+                for i=1,#x[key] do
+                    if x[key][i]~=y[key][i] then return false end
+                end
+            end
+        end
+    end
+    return true
+end
+
 function M.capture(player)
     if not player or sdk.get_tdb_version()~=70 then return end
     local ok,condition=pcall(component,player,'app.ropeway.survivor.SurvivorCondition')
@@ -98,7 +116,13 @@ function M.capture(player)
     local sample={}
     for slot,read in pairs(readers) do
         local seen,value=pcall(read,player,condition,root)
-        if seen and valid(slot,value) then sample[slot]=value end
+        if seen and valid(slot,value) then
+            -- Keep two fully equipped actors inside the existing Steam snapshot budget.
+            for _,key in ipairs({'p','q','s'}) do
+                for i,n in ipairs(value[key]) do value[key][i]=math.floor(n*100000+0.5)/100000 end
+            end
+            if valid(slot,value) then sample[slot]=value end
+        end
     end
     return sample
 end
@@ -138,12 +162,14 @@ function M.new()
     local function remove(obj)
         if sdk.is_managed_object(obj) then
             pcall(obj.call,obj,'set_DrawSelf',false)
-            destroy:call(nil,obj)
+            local ok,reason=pcall(destroy.call,destroy,nil,obj)
+            if not ok then log.warn('RE2_COOP_HELD cleanup: '..tostring(reason)) end
         end
     end
     local function clear(slot)
         local part=parts[slot]
         if part then
+            if part.light then pcall(part.light.call,part.light,'set_Enabled',false) end
             if part.emitter then remove(part.emitter) end
             remove(part.obj)
             parts[slot]=nil

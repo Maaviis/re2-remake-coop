@@ -1,5 +1,6 @@
 -- Animate an owned visual object from the local campaign's installed motion banks.
 local M = {}
+local held = require("re2_coop.held_equipment")
 local root = "SectionRoot/Character/Player/"
 local character_assets = {
     [0] = {folder = "pl0000", body = "pl0001", head = "pl0050", hair = "pl0070"},
@@ -266,11 +267,13 @@ function M.new(preview, clock)
     local function visible(enabled)
         draw_object(state.object, enabled)
         for _, part in ipairs(state.parts) do draw_object(part.object, enabled) end
+        if not enabled and state.held then state.held:clear() end
         state.showing = enabled
     end
 
     function self:clear()
         if state then
+            if state.held then state.held:clear() end
             for _, part in ipairs(state.parts) do
                 if sdk.is_managed_object(part.object) then
                     pcall(draw_object, part.object, false)
@@ -313,7 +316,7 @@ function M.new(preview, clock)
         local name = preview and "RE2CoopSoloPreview" or "RE2CoopCampaignAvatar"
         local object = assert(create:call(nil, name), "could not create avatar")
         assert(object:get_address() ~= player:get_address(), "avatar aliases the local player")
-        state = {object=object, assets=assets, body=body, banks=banks, parts={},
+        state = {object=object, assets=assets, body=body, banks=banks, parts={}, player=player,
             deadline=os.time()+startup_window}
         state.transform = assert(object:call("get_Transform"))
         visible(false)
@@ -426,6 +429,10 @@ function M.new(preview, clock)
         state.placed = placed and rendered or nil
         if placed then place_head(rendered) end
         visible(placed)
+        if placed and (pose.equipment or state.held) then
+            state.held = state.held or held.new()
+            if state.held then state.held:update(state.transform, pose.equipment, true, state.player) end
+        end
         return placed
     end
 

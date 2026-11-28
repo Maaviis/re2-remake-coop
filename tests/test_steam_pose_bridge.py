@@ -172,6 +172,33 @@ class SteamPoseTests(unittest.TestCase):
         for player in ("leon", "claire"):
             self.assertNotIn("head_rotation", self.guest.replica.state["players"][player])
 
+    def test_two_armed_players_fit_in_the_existing_steam_snapshot_and_holster_independently(self):
+        from guest_pose import _pose
+        from protocol import v1
+        from steam_pose_bridge import _encode
+
+        attachment = dict(joint="r_weapon", p=[-.12345, .23456, -1.34567],
+                          q=[.5, -.5, .5, -.5], s=[1.23456, 2.34567, .45678])
+        gear = {"weapon": attachment, "flashlight": dict(attachment, joint="l_weapon", lit=True)}
+        scoped = dict(sample(1, [1, 2, 3]), campaign_attempt_id="a"*32,
+                      campaign_area=dict(scenario=0, map=174, area=5), body_model="pl0002",
+                      head_rotation=[0, .6, 0, .8], equipment=gear,
+                      motion=dict(bank=1000, id=160, name="x"*128, frame=21.12345, end_frame=60))
+        def wire(message):
+            return v1.decode(_encode(message), steam_pose=True)
+        self.assertTrue(self.guest.receive(wire(self.host.local(scoped, now=100))))
+        self.assertTrue(self.guest.receive(wire(self.host.receive(wire(self.guest_proposal(scoped)), now=100))))
+        for player in ("leon", "claire"):
+            self.assertEqual(_pose(self.guest.replica.state["players"][player])["equipment"], gear)
+        scoped.pop("equipment")
+        scoped["sequence"] += 1
+        self.assertTrue(self.guest.receive(wire(self.host.receive(wire(self.guest_proposal(scoped)), now=100))))
+        self.assertNotIn("equipment", _pose(self.guest.replica.state["players"]["claire"]))
+        self.assertEqual(_pose(self.guest.replica.state["players"]["leon"])["equipment"], gear)
+        self.host.reset_link()
+        for player in ("leon", "claire"):
+            self.assertNotIn("equipment", self.host.state.state["players"][player])
+
     def test_campaign_pose_tag_survives_both_directions_but_never_absence(self):
         from guest_pose import _pose
 

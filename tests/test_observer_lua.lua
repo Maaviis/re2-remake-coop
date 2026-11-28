@@ -59,6 +59,11 @@ local function new_observer()
     local env
     env = setmetatable({
         require = function(name)
+            if name == "re2_coop.held_equipment" then
+                local held = dofile("reframework/autorun/re2_coop/held_equipment.lua")
+                held.capture = function() return fixture.equipment end
+                return held
+            end
             assert(name == "re2_coop.campaign_pose_scope")
             return assert(loadfile("reframework/autorun/re2_coop/campaign_pose_scope.lua", "t", env))()
         end,
@@ -204,6 +209,7 @@ local cases = {
                 campaign={session_id="session", game_pid=123, role="G", revision=7, snapshot_epoch=native_epoch,
                     attempt_id=attempt, scenario=1, protection_run_id=run, local_player="10", local_scene="20"}}}
         fixture.peer = {schema=1, at=fixture.now, game_pid=123, role="G", revision=7, snapshot_epoch=native_epoch}
+        fixture.equipment={flashlight={joint="l_weapon",p={0,0,0},q={0,0,0,1},s={1,1,1},lit=true}}
         local delayed = new_observer()
         delayed.guard, delayed.peer = fixture.guard, fixture.peer
         sample(delayed)
@@ -214,6 +220,7 @@ local cases = {
         sample(fixture)
         assert(fixture.written[2].campaign_attempt_id == attempt, "stationary pose did not enter the campaign")
         assert(fixture.written[2].body_model=='pl1010', 'observed body must use matching native mesh and material')
+        assert(fixture.written[2].equipment.flashlight.lit)
         assert(fixture.written[2].campaign_area.map == 112 and fixture.written[2].campaign_local_context.scene == "20")
         assert(fixture.written[2].motion.bank == 1000 and fixture.written[2].motion.frame == 6
             and fixture.written[2].motion.end_frame == 48)
@@ -221,6 +228,7 @@ local cases = {
         fixture.guard = nil
         sample(fixture)
         assert(fixture.written[3].available == false)
+        assert(fixture.written[3].equipment == nil)
         release.has_player = false -- The guard's observer field can lag a temporary failure.
         fixture.guard = release
         sample(fixture)

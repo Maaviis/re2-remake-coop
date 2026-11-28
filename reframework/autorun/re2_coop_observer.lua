@@ -2,6 +2,7 @@
 -- This does not modify game objects or save files.
 
 local campaign = require("re2_coop.campaign_pose_scope")
+local held = require("re2_coop.held_equipment")
 local frames = 0
 local sequence = 0
 local run_id = tostring({})
@@ -108,6 +109,7 @@ local function resource_model(holder, suffix)
 end
 
 local last_head
+local last_equipment, current_equipment, equipment_at
 local function native_head(manager)
     local condition = manager:call("get_CurrentPlayerCondition")
     local joint = condition and condition:call("get_HeadJoint")
@@ -153,6 +155,12 @@ local function read_pose()
         local ok_head, q = pcall(native_head, manager)
         head = ok_head and q or nil
         local now = os.time()
+        if not equipment_at or frames-equipment_at >= 12 or body_attempt ~= context.attempt_id
+            or body_scene ~= context.scene or body_player ~= context.player then
+            local found = held.capture(player)
+            current_equipment = found and next(found) and found or nil
+            equipment_at = frames
+        end
         if body_at ~= now or body_attempt ~= context.attempt_id or body_scene ~= context.scene or body_player ~= context.player then
             local ok, id = pcall(native_body, manager)
             sampled_body = ok and id or nil
@@ -164,13 +172,14 @@ local function read_pose()
         if not area_ok or not campaign.same_area(area, context.area) or not scene_ok or scene ~= context.scene
             or not current or current:get_address() ~= context.player then return end
     end
-    return xyz, quaternion, unit, motion_ok and motion or nil, context, head
+    return xyz, quaternion, unit, motion_ok and motion or nil, context, head, context and current_equipment
 end
 
 local function observe()
     if reframework:get_game_name() ~= "re2" then return end
     local now = os.time()
-    local xyz, quaternion, unit, motion, context, head = read_pose()
+    local xyz, quaternion, unit, motion, context, head, equipment = read_pose()
+    if not context then equipment_at, current_equipment = nil, nil end
     local attempt, area = context and context.attempt_id, context and context.area
     local available = xyz ~= nil
     if not available and last_available == false then return end
@@ -184,7 +193,8 @@ local function observe()
                 and campaign.same_area(area, last_campaign_context.area))
         if same_context
             and dx * dx + dy * dy + dz * dz < 0.0001 and math.abs(dot) > rotation_threshold
-            and same_head(head,last_head) and motion_key(motion) == last_motion then return end
+            and same_head(head,last_head) and held.same(equipment,last_equipment)
+            and motion_key(motion) == last_motion then return end
     end
 
     local sample = {
@@ -199,6 +209,7 @@ local function observe()
         rotation = quaternion,
         motion = motion,
         body_model = context and sampled_body,
+        equipment = equipment,
         head_rotation = head,
         campaign_attempt_id = attempt,
         campaign_area = area,
@@ -214,6 +225,7 @@ local function observe()
     end
     last_position, last_rotation = xyz, unit
     last_head = head
+    last_equipment = equipment
     last_motion = motion_key(motion)
     last_available, last_observed_at = available, now
     sequence = sample.sequence
