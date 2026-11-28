@@ -92,6 +92,14 @@ class SteamPackageBuildTests(unittest.TestCase):
         self.assertEqual(result['source_commit'], 'a' * 40)
         self.assertEqual(result['files'], len(expected))
 
+    def test_shipping_instructions_require_native_playback_before_host_skip(self):
+        create_steam_archive(self.package, self.output)
+        with zipfile.ZipFile(self.output) as archive:
+            guide = archive.read('ZUERST_LESEN.txt').decode('utf-8-sig')
+            self.assertIn('Synchronisierter Skip ist ausgeschaltet', guide)
+            self.assertNotIn('den Host-Skip wiederholen', guide)
+            self.assertFalse(any('/diagnostics/' in name for name in archive.namelist()))
+
     def test_changed_native_lobby_plugin_rejects_archive_before_creating_output(self):
         plugin = self.package / LOBBY_FILES[0]
         plugin.write_bytes(b'tampered native plugin')

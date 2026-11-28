@@ -1,6 +1,14 @@
 # Zwei-PC-Abnahme
 
-## Jetzt prüfen · Phase A
+## Aktuelle Abnahme mit nativer Szenenwiedergabe
+
+1. Auf beiden PCs isolierte Testprofile und geprüfte Sicherungen verwenden. Bei geschlossenem RE2 denselben Kandidaten installieren, ZIP-SHA-256 und Quellcommit vergleichen. RE2 über Steam starten. Der Gast tritt der privaten Lobby bei. Host wählt Leon A und Standard, beide werden bereit. Host startet eine neue Kampagne.
+2. Auf beiden PCs Trucker-Intro, Übergang zur Autofahrt und Leons Autofahrt vollständig ansehen. Beide lassen die native Überspringen-Funktion unberührt. Für jeden Übergang Bild, hörbaren Szenenwechsel und erste sichtbare Folgeaktion pro PC festhalten.
+3. An der Tankstelle erst den Host, dann den Gast jeweils unabhängig gehen und drehen lassen. Beide beobachten die andere Figur. Zusammen zum Laden gehen, die Eingangsszene vollständig ansehen und direkt danach auf beiden PCs die Steuerung erneut prüfen.
+4. Bei Stillstand für beide Rollen Szene, lokale Uhrzeit samt Zeitzone, letzten Tastendruck, Bild, Ton und Reaktion auf Eingabe festhalten. Gemeinsame Zeitleiste und REFramework-Logs vor dem Neustart sichern. Ein Stand des Diagnosekanals allein belegt keine Spielsteuerung.
+5. Auf beiden PCs die ursprünglichen privaten Spielstände gegen ihre Sicherung prüfen, separat den erwarteten Autosave des isolierten Hosts dokumentieren. Drei erfolgreiche vollständige Durchläufe mit demselben Paket belegen den stabilen Vergleichsstand. Der Host-Skip erhält erst danach einen eigenen Kandidaten und eine eigene Abnahme.
+
+## Historischer Vergleich · Phase A
 
 Ziel ist eine belastbare Lobbyprüfung. Die erste neue Version ändert ausschließlich die Verarbeitung bereits abgelöster Gast-Begrüßungen beim Host. Der Nachweis für diesen Fehler ist ein Protokolltest. Es gibt bisher keinen Beleg dafür, dass eure beiden Abstürze dieselbe Ursache hatten.
 
@@ -24,11 +32,11 @@ Alle E4-Felder für einen neuen Kandidaten beginnen offen. Pro Zeile Ergebnis, b
 | R05 | B · Neues Spiel ohne Szenario-Slot | Gleiche Geschichte und Schwierigkeit auf beiden, Start im selben RE2-Prozess. |
 | R06 | B · Ladebildschirm verlassen | Beide erreichen denselben Spielabschnitt und können unabhängig gehen und drehen. |
 | R07 | C · Trucker-Intro und Autofahrt vollständig anschauen | Beide Instanzen zeigen Bild und Ton bis zum nativen Ende. |
-| R08 | D · Host fordert Skip an | Einmalige Gastzustimmung gilt nur für dieses Vorkommen. |
-| R09 | D · Gast fordert Skip an | Host kann ablehnen oder zustimmen, das Ergebnis stimmt auf beiden überein. |
+| R08 | D · Host fordert Skip an | Der Host führt den nativen Skip aus. Der Gast folgt ausschließlich dem bestätigten Ende dieses Vorkommens. |
+| R09 | D · Gast fordert Skip an | Ein Gastversuch hat auf beiden PCs keine Skip-Wirkung. |
 | R10 | D · Beide fordern gleichzeitig an | Höchstens ein wirksamer Skip je Vorkommen. |
-| R11 | C/D · Versetzte Ankunft, verspätete, doppelte, fehlende und fremde Nachrichten | Keine fremde oder abgelaufene Zustimmung, spätere gültige Ankunft kann fortfahren. |
-| R12 | C/D · Gast trennt während der Szene | Klarer lokaler Zustand und sicherer Ausstieg, alte Stimmen verfallen beim Beitritt. |
+| R11 | C/D · Versetzte Ankunft, verspätete, doppelte, fehlende und fremde Nachrichten | Fremde und abgelaufene Ereignisse bleiben wirkungslos. Native Wiedergabe bleibt in Phase C auch bei fehlender Szenennachricht möglich. |
+| R12 | C/D · Gast trennt während der Szene | Klarer lokaler Zustand und sicherer Ausstieg, Ereignisse aus dem früheren Beitritt bleiben beim Wiedereintritt wirkungslos. |
 | R13 | C/D · Trucker, Auto, Ladeneingang in Folge | Richtige Reihenfolge und neues Vorkommen auf beiden, kein Schwarzbild. |
 | R14 | B/C/D · Rückkehr aus der Szene | Auf beiden reagiert die eigene Figur auf Bewegung und Kamera. Kein unbeabsichtigtes Pausemenü. |
 | R15 | A/B · Netzwerk und Trace | Lobbybindung bleibt konsistent. Im Gameplay folgt die Partnerspur dem anderen Spieler. |
