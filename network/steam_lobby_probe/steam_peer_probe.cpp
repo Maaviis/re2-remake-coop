@@ -2,6 +2,9 @@
 
 #include <bcrypt.h>
 #include <algorithm>
+#include <cmath>
+#include <locale>
+#include <sstream>
 
 namespace coop {
 namespace {
@@ -91,6 +94,7 @@ int SteamPeerProbe::GetCallbackSizeBytes() {
 }
 
 void SteamPeerProbe::suspend() {
+    telemetry_reply_.clear();
     available_ = false;
     const std::lock_guard<std::mutex> lock{request_mutex_};
     eligible_peer_ = 0;
@@ -102,6 +106,7 @@ void SteamPeerProbe::suspend() {
 }
 
 void SteamPeerProbe::release_peer() {
+    telemetry_reply_.clear();
     {
         const std::lock_guard<std::mutex> lock{request_mutex_};
         eligible_peer_ = 0;
@@ -142,6 +147,16 @@ void SteamPeerProbe::update(std::uint64_t lobby, std::uint64_t peer) {
         peer_ = peer;
         const std::lock_guard<std::mutex> lock{request_mutex_};
         eligible_peer_ = peer;
+    }
+}
+
+void SteamPeerProbe::poll(std::uint64_t current_lobby) {
+    if (!available_) return;
+    // A membership check may leave the lobby between slow peer refreshes.
+    // Revoke the old mailbox before any pipe can expose that peer again.
+    if (!current_lobby || current_lobby != lobby_ || !peer_) {
+        update(0, 0);
+        return;
     }
     std::uint64_t requested;
     {
@@ -214,6 +229,8 @@ void SteamPeerProbe::drain_mailbox(int channel, PeerMailbox& mailbox) {
             mailbox.receive_scene(payload);
         } else if (!payload.empty()) {
             mailbox.receive(payload);
+        } else if (channel == pose_channel) {
+            ++invalid_pose_frames_;
         }
         release_(received[i]);
     }
@@ -242,6 +259,7 @@ SnapshotPeer SteamPeerProbe::snapshot_peer(char role, std::uint64_t lobby) const
 
 std::string_view SteamPeerProbe::mailbox_request(std::string_view data, char role, int channel,
                                                 PeerMailbox& mailbox) {
+    if (channel == pose_channel && data == "T") return telemetry();
     if (!available_ || !peer_ || !mailbox.active() || (role != 'H' && role != 'G')) {
         return "N";
     }
@@ -262,7 +280,46 @@ std::string_view SteamPeerProbe::mailbox_request(std::string_view data, char rol
             | k_nSteamNetworkingSend_AutoRestartBrokenSession,
         scene ? scene_channel : channel);
     if (scene && (result == k_EResultLimitExceeded || result == k_EResultIgnored)) return "D";
+    if (!scene && channel == pose_channel && result == k_EResultOK) ++sent_pose_messages_;
     return result == k_EResultOK ? "S" : "E";
+}
+
+std::string_view SteamPeerProbe::telemetry() {
+    const auto now = Clock::now();
+    if (!telemetry_reply_.empty() && now < next_telemetry_) return telemetry_reply_;
+    next_telemetry_ = now + std::chrono::seconds(1);
+    SteamNetConnectionInfo_t info{};
+    SteamNetConnectionRealTimeStatus_t quick{};
+    const bool connected = available_ && peer_ && connection_ &&
+        connection_(messages_, identity(peer_), &info, &quick) == k_ESteamNetworkingConnectionState_Connected;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << "{\"schema\":1,\"counters_scope\":\"plugin_process\",\"connected\":" << (connected ? "true" : "false")
+        << ",\"native_depth\":" << peer_mailbox_limit - poses_.free_slots()
+        << ",\"native_high_water\":" << poses_.high_water()
+        << ",\"native_oldest_age_ms\":" << poses_.oldest_age_ms()
+        << ",\"received_messages\":" << poses_.received_count()
+        << ",\"read_messages\":" << poses_.read_count()
+        << ",\"sent_messages\":" << sent_pose_messages_
+        << ",\"invalid_pose_frames\":" << invalid_pose_frames_;
+    const auto metric = [&](const char* name, double value) {
+        out << ",\"" << name << "\":";
+        if (connected && std::isfinite(value) && value >= 0) out << value;
+        else out << "null";
+    };
+    metric("rtt_ms", quick.m_nPing);
+    metric("steam_tx_packets_per_sec", quick.m_flOutPacketsPerSec);
+    metric("steam_rx_packets_per_sec", quick.m_flInPacketsPerSec);
+    metric("delivery_success_local", quick.m_flConnectionQualityLocal <= 1 ? quick.m_flConnectionQualityLocal : -1);
+    metric("delivery_success_remote", quick.m_flConnectionQualityRemote <= 1 ? quick.m_flConnectionQualityRemote : -1);
+    metric("pending_reliable_bytes", quick.m_cbPendingReliable);
+    metric("pending_unreliable_bytes", quick.m_cbPendingUnreliable);
+    metric("unacked_reliable_bytes", quick.m_cbSentUnackedReliable);
+    metric("steam_queue_ms", static_cast<double>(quick.m_usecQueueTime) / 1000);
+    out << ",\"steam_receive_depth\":null,\"packet_loss_count\":null,\"stale_snapshot_discards\":null,"
+        "\"snapshot_age_ms\":null,\"end_to_end_render_ms\":null,\"interpolation_ms\":null}";
+    telemetry_reply_ = out.str();
+    return telemetry_reply_;
 }
 
 void SteamPeerProbe::ping() {

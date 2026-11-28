@@ -57,6 +57,9 @@ public:
     bool configure(HMODULE module, decltype(&SteamAPI_RegisterCallback) register_callback,
                    void (*log)(const char*, ...));
     void update(std::uint64_t lobby, std::uint64_t peer);
+    // Drain the already eligible peer on the transport tick, independently of
+    // the slower Steam lobby/membership refresh. Same owner thread as update.
+    void poll(std::uint64_t current_lobby);
     void ping();
     void suspend();
     std::string_view status() const;
@@ -74,6 +77,7 @@ private:
     void drain_mailbox(int channel, PeerMailbox& mailbox);
     std::string_view mailbox_request(std::string_view data, char role, int channel, PeerMailbox& mailbox);
     EResult send(ProbeKind kind, std::uint64_t nonce) const;
+    std::string_view telemetry();
 
     HMODULE module_{};
     ISteamNetworkingMessages* messages_{};
@@ -96,6 +100,10 @@ private:
     PeerMailbox combat_;
     bool registered_{};
     bool available_{};
+    std::string telemetry_reply_;
+    std::chrono::steady_clock::time_point next_telemetry_{};
+    std::uint64_t invalid_pose_frames_{};
+    std::uint64_t sent_pose_messages_{};
 };
 
 } // namespace coop

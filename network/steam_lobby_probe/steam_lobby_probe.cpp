@@ -937,6 +937,7 @@ thread_local HWND inactive_window{};
 Clock::time_point last_frame{};
 void service_transport(std::string_view (*control)(std::string_view)) {
     refresh_lobby();
+    peer_probe.poll(lobby.joined);
     controls.poll(control);
     pose_controls.poll(execute_pose);
     snapshot_controls.poll(execute_snapshot);
