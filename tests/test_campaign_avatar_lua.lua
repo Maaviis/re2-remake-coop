@@ -40,7 +40,7 @@ local function fixture(scenario, preview)
             f.changes=f.changes+1
         elseif name=='get_HighestWeightMotionNode' then return node
         elseif name=='get_EndFrame' then return 100
-        elseif name=='get_Frame' then return f.frame or 0
+        elseif name=='get_Frame' then return f.invalid_frame and 0/0 or f.frame or 0
         elseif name=='set_Frame(System.Single)' then
             f.frame=a
             f.frame_writes=(f.frame_writes or 0)+1
@@ -219,6 +219,129 @@ local function fixture(scenario, preview)
         return f.instance:update(player,f.pose,viewer_role or (preview and 'H' or 'G'))
     end
     return f
+end
+
+do
+    local f=fixture(0)
+    f.pose.motion=nil
+    assert(not f.update() and f.created==0, 'the first valid clip is required before creating a model')
+    f.pose.motion={bank=1000,id=160,name=exact,frame=25,end_frame=50}
+    f.ready=false
+    assert(not f.update() and f.created==1)
+    f.pose.motion=nil
+    assert(not f.update() and not f.drawn and f.destroyed==0,
+        'missing motion during asset initialization must remain pending without a layer call')
+end
+
+do
+    local f=fixture(0)
+    f.update();f.update();assert(f.update())
+    f.pose.motion.name='pending_walk'
+    f.pose.observer_sequence=2
+    f.clock=1.1
+    assert(f.update())
+    f.pose.motion={bank=1000,id=9000,name='unavailable_interaction',frame=10,end_frame=50}
+    f.pose.origin.x=4
+    f.pose.equipment={flashlight={lit=true}}
+    f.pose.observer_sequence=3
+    f.clock=1.4
+    assert(f.update() and f.drawn and f.created==1 and f.destroyed==0,
+        'an unavailable third clip must preserve the model during a pending second clip')
+    assert(f.held==f.pose.equipment)
+    f.clock=1.6
+    f.instance:advance()
+    assert(f.position.x==4)
+end
+
+do
+    local f=fixture(0)
+    f.invalid_frame=true
+    f.update();f.update()
+    assert(not f.update() and not f.drawn, 'the first frame alignment must be verified before showing the model')
+    f.invalid_frame=false
+    assert(f.update())
+    f.invalid_frame=true
+    f.pose.observer_sequence=2
+    f.pose.origin.x=4
+    assert(f.update() and f.drawn and f.destroyed==0,
+        'a transient frame read failure must not remove an already verified model')
+end
+
+do
+    local f=fixture(0)
+    f.pose.observer_run_id='run'
+    f.update();f.update();assert(f.update())
+    f.pose.observer_sequence=2
+    f.pose.origin.x=3
+    f.clock=1.05
+    assert(f.update())
+    f.clock=1.1
+    f.instance:advance()
+    assert(math.abs(f.position.x-3)<0.001,
+        '20 Hz snapshots must not inherit a longer fixed interpolation floor')
+end
+
+for _,role in ipairs({'H','G'}) do
+    local f=fixture(0)
+    f.pose.body_model=role=='H' and 'pl1010' or 'pl0010'
+    f.update(role);f.update(role);assert(f.update(role))
+    local paths=#f.paths
+    f.pose.body_model=nil
+    f.pose.observer_sequence=2
+    assert(f.update(role) and f.created==1 and f.destroyed==0 and #f.paths==paths,
+        'an unreadable optional costume observation must not rebuild a verified character')
+end
+
+for _,role in ipairs({'H','G'}) do
+    local f=fixture(0)
+    f.pose.observer_run_id='run'
+    f.pose.observer_sequence=10
+    f.update(role); f.update(role); assert(f.update(role))
+    f.pose.equipment={flashlight={lit=true}}
+    f.pose.motion.name='pl00_0190_KFF_GazingWalk_F_Loop'
+    f.pose.observer_sequence=11
+    f.clock=1.1
+    assert(f.update(role) and f.drawn)
+    f.clock=1.5
+    local shown,reason=f.update(role)
+    assert(shown and reason=='clip_readback_pending' and f.drawn and f.destroyed==0,
+        'a pending clip must preserve the existing actor after the blend window')
+    assert(f.parts[1].drawn and f.parts[2].drawn and f.held==f.pose.equipment)
+    f.now,f.clock=107,8
+    assert(f.update(role) and f.created==1 and f.destroyed==0,
+        'pending clip confirmation must not reuse the initial asset deadline to despawn')
+    f.clip_name=f.pose.motion.name
+    assert(f.update(role) and f.changes==2, 'the pending clip must complete without rebuilding or restarting')
+end
+
+for _,role in ipairs({'H','G'}) do
+    local f=fixture(0)
+    f.pose.observer_run_id='run'
+    f.pose.observer_sequence=10
+    f.update(role);f.update(role);assert(f.update(role))
+    f.pose.origin.x=4
+    f.pose.observer_sequence=11
+    f.clock=1.1
+    f.pose.motion=nil
+    assert(f.update(role) and f.drawn and f.destroyed==0,
+        'a scoped root sample without motion must preserve the verified actor')
+    f.clock=1.3
+    f.instance:advance()
+    assert(f.position.x==4 and f.created==1, 'missing motion must not block root movement')
+    f.pose.motion={bank=1000,id=160,name=exact,frame=30,end_frame=50}
+    f.pose.observer_sequence=12
+    assert(f.update(role) and f.changes==1)
+    local changes,speed,position=f.changes,f.speed,f.position.x
+    f.pose.observer_sequence=9
+    f.pose.motion.name='stale_interaction'
+    f.pose.origin.x=99
+    f.pose.equipment={weapon={joint='r_weapon'}}
+    local shown,reason=f.update(role)
+    assert(shown and reason=='stale_pose' and f.changes==changes and f.speed==speed,
+        'an old root sample must not overwrite the current animation')
+    f.instance:advance()
+    assert(f.position.x==position and f.held==nil and f.created==1,
+        'stale equipment and root motion must be rejected together')
 end
 
 for _,role in ipairs({'H','G'}) do
@@ -476,7 +599,8 @@ for scenario=0,3 do
     assert(f.update() and f.frame==50 and f.changes==1 and f.speed<1,
         'idle phase corrections must preserve native playback')
     f.pose.motion=nil
-    assert(not f.update() and f.destroyed==1 and not f.drawn)
+    assert(f.update() and f.destroyed==0 and f.drawn,
+        'transient missing motion must preserve an already verified avatar')
 end
 
 for scenario=0,3 do
@@ -538,7 +662,9 @@ do
     assert(not f.update() and not f.drawn, 'a broken head constraint must still hide the character')
     f.unbound_parts = false
     f.clip_name = 'unexpected_native_clip'
-    assert(not f.update() and not f.drawn, 'fallback requires the previously verified native motion')
+    local shown,reason=f.update()
+    assert(shown and f.drawn and f.destroyed==0 and reason=='clip_unavailable_using_previous',
+        'an unresolved native clip must retain a ready owned skeleton with an explicit pending reason')
 end
 
 do
@@ -550,7 +676,8 @@ do
     f.pose.motion.name='a_different_clip'
     assert(f.update() and f.drawn)
     f.clock=2
-    assert(not f.update() and not f.drawn)
+    assert(f.update() and f.drawn and f.destroyed==0,
+        'a slow clip confirmation must not hide the existing model')
 end
 
 do

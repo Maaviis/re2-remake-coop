@@ -206,7 +206,7 @@ local function track_pose(track, pose, now)
         local prior = previous.origin
         local distance = (p.x-prior.x)^2+(p.y-prior.y)^2+(p.z-prior.z)^2
         if interval > 0 and interval <= max_pose_gap and distance <= max_blend_distance_squared then
-            next_pose.from, next_pose.duration = previous, math.max(0.065, math.min(interval, 0.15))
+            next_pose.from, next_pose.duration = previous, math.min(interval, 0.15)
         end
     end
     return next_pose
@@ -381,6 +381,7 @@ function M.new(preview, clock)
         layer:call("set_Speed", 1.0)
         layer:call("setup()")
         state.layer, state.selected, state.aligned, state.missing = layer, nil, nil, nil
+        state.has_verified_animation = false
         state.speed = 1
         return true
     end
@@ -448,11 +449,24 @@ function M.new(preview, clock)
         return placed
     end
 
-    function self:advance()
+    local function retain_pose(pose, at, reason)
+        if state.has_verified_animation and sdk.is_managed_object(state.motion)
+            and sdk.is_managed_object(state.layer) and mesh_ready(state.renderer)
+            and state.motion:call("get_JointsConstructed") and parts_ready() then
+            -- Clip readback can lag behind a native transition. Keep the owned
+            -- skeleton and attachments while accepting current root movement.
+            state.deadline = os.time() + startup_window
+            return apply_pose(pose, at), reason
+        end
+        visible(false)
+        return false, reason
+    end
+
+    function self:advance(at)
         if not (state and state.showing and state.track) then return end
         if not state.track.from and not state.track.target.head then return end
         local moving = state.track.from ~= nil
-        local rendered = render_pose(state.track, clock())
+        local rendered = render_pose(state.track, at or clock())
         if not sdk.is_managed_object(state.object) or (moving and not place(state.transform,rendered)) then
             self:clear()
             return false
@@ -460,18 +474,23 @@ function M.new(preview, clock)
         place_head(rendered)
     end
 
-    function self:update(player, pose, viewer_role)
+    function self:update(player, pose, viewer_role, sample_time)
         if M.on_inspector_sample then
             pcall(M.on_inspector_sample, preview == true, player, state and state.object)
         end
         if viewer_role ~= 'H' and viewer_role ~= 'G' then self:clear(); return false, 'avatar_role_missing' end
+        if state and state.input_run == pose.observer_run_id and state.input_sequence
+            and pose.observer_sequence < state.input_sequence then
+            return state.showing, 'stale_pose'
+        end
         local selected = pose.motion
         local scenario = pose.campaign_area and pose.campaign_area.scenario
         if viewer_role == 'H' then scenario = other_character[scenario] end
         local assets = character_assets[scenario]
-        if not assets or not M.valid_motion(selected) then self:clear(); return false, 'motion_or_scenario_missing' end
+        if not assets then self:clear(); return false, 'motion_or_scenario_missing' end
         -- Only adopt an observed body belonging to the character this role portrays.
         local body = assets.body
+        if pose.body_model == nil and state and state.assets == assets then body = state.body end
         if type(pose.body_model)=='string' and pose.body_model:match('^pl[01]0%d%d$')
             and pose.body_model~=assets.head and pose.body_model~=assets.hair
             and pose.body_model:sub(1,4)==assets.folder:sub(1,4) then body=pose.body_model end
@@ -481,6 +500,16 @@ function M.new(preview, clock)
             rejected_body, rejected_run=nil,nil
         end
         if state and (state.assets ~= assets or state.body ~= body) then self:clear() end
+        if state and not sdk.is_managed_object(state.object) then
+            self:clear()
+            return false, 'object_lost'
+        end
+        if not M.valid_motion(selected) then
+            if not state then return false, 'motion_or_scenario_missing' end
+            state.input_run, state.input_sequence = pose.observer_run_id, pose.observer_sequence
+            if sdk.is_managed_object(state.layer) then set_playback_speed(state, 1) end
+            return retain_pose(pose, sample_time or clock(), 'motion_observation_pending')
+        end
         local now = os.time()
         if retry_at and now < retry_at then return false, retry_reason end
         if not state then
@@ -493,7 +522,8 @@ function M.new(preview, clock)
             return false, 'mesh_or_skeleton_pending'
         end
         if not sdk.is_managed_object(state.object) then self:clear(); return false, 'object_lost' end
-        local at = clock()
+        state.input_run, state.input_sequence = pose.observer_run_id, pose.observer_sequence
+        local at = sample_time or clock()
         local available,ready = pcall(init_layer,now)
         if not available then
             if body~=assets.body then return reject_body(body,pose.observer_run_id) end
@@ -502,11 +532,9 @@ function M.new(preview, clock)
         if not ready or not same_clip(state.selected, selected) then
             local reason = ready and 'clip_pending' or 'mesh_or_skeleton_pending'
             local changed = ready and (now < state.deadline or state.aligned) and select_clip(selected, at)
-            if ready and not changed and state.aligned and parts_ready()
-                and matches_node(state.layer:call("get_HighestWeightMotionNode"), state.selected) then
+            if ready and not changed and state.has_verified_animation then
                 set_playback_speed(state, 1)
-                state.deadline = now + startup_window
-                return apply_pose(pose, at), 'clip_unavailable_using_previous'
+                return retain_pose(pose, at, 'clip_unavailable_using_previous')
             end
             if now >= state.deadline then
                 if not ready and body~=assets.body then return reject_body(body,pose.observer_run_id) end
@@ -524,9 +552,13 @@ function M.new(preview, clock)
             if state.blend_until and at < state.blend_until and parts_ready() then
                 return apply_pose(pose, at), 'clip_blending'
             end
-            visible(false)
             state.blend_until = nil
             state.clip_checks = state.clip_checks + 1
+            if state.has_verified_animation then
+                if state.clip_checks >= 3 then next_variant() end
+                return retain_pose(pose, at, 'clip_readback_pending')
+            end
+            visible(false)
             if now >= state.deadline then self:clear(); retry_at, retry_reason = now + 1, 'clip_readback_pending'
             elseif state.clip_checks >= 3 then next_variant() end
             return false, 'clip_readback_pending'
@@ -546,10 +578,13 @@ function M.new(preview, clock)
             local smooth = state.selected.continuous_loop
                 and (state.aligned or (state.blended_entry and state.variant == 1 and state.showing))
                 and state.aligned_run == pose.observer_run_id
-            if not align(state, selected, smooth) then visible(false); return false, 'frame_readback_failed' end
+            if not align(state, selected, smooth) then
+                return retain_pose(pose, at, 'frame_readback_failed')
+            end
             state.aligned, state.aligned_run = pose.observer_sequence, pose.observer_run_id
             state.blended_entry = nil
         end
+        state.has_verified_animation = true
         local placed = apply_pose(pose, at)
         return placed, placed and 'visible' or 'transform_readback_failed'
     end
