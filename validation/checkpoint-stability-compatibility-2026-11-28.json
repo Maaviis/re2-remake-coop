@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "evidence_level": "E2",
+  "date": "2026-11-28",
+  "scope": "Isolated file-tree compatibility review of the checkpoint cancellation draft with stabilized main",
+  "main_commit": "382a7f9f38e01769d952a1a6ea6d79549e57744d",
+  "draft_commit": "1cd3cb2ba87b49036983ec32c25809469bc32b81",
+  "combined_file_tree": "1e9da9034312642f3e24a54da8b5eff50c226522",
+  "private_test_snapshot_commit": "2f5f28a7772aea3585137484a124db36f0182935",
+  "branch_merge_performed": false,
+  "installed_game_changed": false,
+  "source_python": {
+    "passed": 532,
+    "elapsed_seconds": 108.043
+  },
+  "lua_suites_passed": 38,
+  "actual_steam_export": {
+    "files": 121,
+    "sha256": "126bf5a8a97257d8bc2672b62526d8e9b52f2c98bdf5ac7625983d8f854adf49",
+    "embedded_python_cases_passed": 121,
+    "elapsed_seconds": 43.961,
+    "installed_module_import_paths_verified": true,
+    "bridge_files_byte_equal_to_combined_sources": 42,
+    "lua_files_byte_equal_to_combined_sources": 37,
+    "native_cpp_sources_unchanged": true,
+    "native_dlls_reused": true
+  },
+  "coverage": [
+    "Own preparation cancellation is withdrawn before campaign wait/cleanup.",
+    "Late common-start permission cannot reuse the withdrawn preparation.",
+    "New main slot-zero queue admission, post-load system writes and title retirement remain covered by the existing Lua suites.",
+    "Checkpoint archive/setup/rejoin/policy tests also run from the actual exported portable Python package."
+  ],
+  "limits": [
+    "The snapshot is private E2 provenance; its ZIP is not a release or installed two-PC candidate.",
+    "No new E3/E4 claim is made for this combined file tree.",
+    "The phase-A lobby gate from main AGENTS.md and TWO_PC_REGRESSION.md remains open.",
+    "Sasha decides integration after the applicable phase acceptance; historical E3 evidence keeps its original build."
+  ]
+}

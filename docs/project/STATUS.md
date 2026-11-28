@@ -1,5 +1,34 @@
 # Anforderungsaudit für RE2 Remake Koop
 
+## Aktueller Prüfstand und Stabilitätstor · 28. November
+
+Der Abbruch-Draft ist gegen main `382a7f9` mit #177/#181 als isolierte
+Dateifassung geprüft: 532 Pythonfälle, 38 Lua-Suiten und 121 Tests aus dem
+tatsächlichen portablen Export bestehen (E2). Der Export enthält 121
+Dateien; 42 Bridge- und 37 Lua-Dateien sind gegen die geprüfte Fassung
+abgeglichen. Native C++-Quellen sind unverändert, die DLLs wiederverwendet.
+Das Prüfarchiv wurde nicht installiert, kein Branch gemergt und kein neuer
+E3-/E4-Spielnachweis für die Kombination beansprucht.
+[E2-Kompatibilität](../../validation/checkpoint-stability-compatibility-2026-11-28.json).
+
+Der reguläre Steam-Start mit automatischer Bridge, privater Lobby und
+Kampagnenschutz ist separat auf `873368c` beobachtet (E3). Bedienung/Bildprüfung,
+fertige Kampagnenbindung und der vollständige gemeinsame Checkpoint-Ablauf
+sind dadurch nicht abgenommen. Die historische Rücksicherung umfasst auch
+die geprüfte verzögerte lokale Cache-Korrektur. Am 28. November ist bereits
+`853cd3e` installiert; die elf ursprünglichen Saves und die Konfiguration
+stimmen weiterhin mit der Sicherung überein. Diese spätere Installation und
+ihre Cache-Metadaten werden durch die alte `873368c`-Abnahme nicht zertifiziert.
+[Historischer Steam-Beleg](../../validation/normal-steam-protected-lobby-2026-11-27.json).
+
+Die neuen Stabilitätsregeln verlangen zuerst die Zwei-PC-Phase A (R01–R04).
+Der Checkpoint-Draft und #157 sind noch keine freigegebenen Laufzeitstände.
+Erst nach dem passenden Phasentor folgen ihre gemeinsamen Spieltests.
+Ein Known-Good-Eintrag braucht drei vollständige erfolgreiche Läufe mit
+demselben Build auf verschiedenen PCs und Steam-Konten. Projekt-Score
+weiter 57/100; keine automatische Neubewertung durch grüne E2-Prüfungen.
+[Aktueller Stabilitätsplan](https://github.com/Maaviis/re2-remake-coop/blob/382a7f9f38e01769d952a1a6ea6d79549e57744d/docs/testing/STABILITY_RECOVERY.md).
+
 ## Fortsetzen nach Sashas Integration: Abbruch prüfen (E2)
 
 Der normale Steam-Spielordner enthält jetzt den geprüften Build `873368c`

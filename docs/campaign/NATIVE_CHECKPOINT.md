@@ -1,5 +1,22 @@
 # Natives Koop-Speichern und Fortsetzen
 
+## Aktuelle Phasenfreigabe · 28. November
+
+Für neue Laufzeitversuche gilt der von Sasha integrierte
+[Stabilitätsplan auf main `382a7f9`](https://github.com/Maaviis/re2-remake-coop/blob/382a7f9f38e01769d952a1a6ea6d79549e57744d/docs/testing/STABILITY_RECOVERY.md).
+Zuerst Phase A (R01–R04), dann gemeinsamer Kampagnenstart. Die unten stehende
+Checkpoint-E4-Folge setzt die entsprechende Freigabe voraus. Der eigene
+Abbruch-Draft ist als isolierte Dateifassung mit diesem main kompatibel
+geprüft (E2: 532 Pythonfälle, 38 Lua-Suiten, 121 eingebettete Tests).
+Das ist keine Runtime-Integration oder Spielabnahme der Kombination.
+[E2-Beleg](../../validation/checkpoint-stability-compatibility-2026-11-28.json).
+
+Main enthält inzwischen die beobachtete native Slot-0-Anforderung über
+`SaveCheckpointForce.update` und die gebundene System-Schreibfolge nach
+Checkpoint-Laden (#177). Der weiter unten dokumentierte private Worker-Befund
+von `873368c` ist historisch. Die neuen Zulassungen müssen vor weiteren
+Guard-Änderungen als vorhandene Grundlage benutzt werden.
+
 ## Normaler Steam-Start: geschützte Lobby beobachtet (E3)
 
 Der historische Paketbuild `873368c` ist inzwischen auch im regulären
@@ -404,6 +421,9 @@ gemeinsamen Übergang und die Integration; der Vorschlag erweitert keine
 der aktuellen Ladeberechtigungen.
 
 ### Abnahme mit zwei Steam-Konten (E4, ausstehend)
+
+Erst nach Sashas passender Phasenfreigabe ausführen. Bis dahin gilt die
+[aktuelle Phase-A-Testfolge](https://github.com/Maaviis/re2-remake-coop/blob/382a7f9f38e01769d952a1a6ea6d79549e57744d/docs/testing/TWO_PC_REGRESSION.md).
 
 Die lokale Voraussetzung eines leeren Szenariokatalogs ist bereits in
 einem isolierten E3-Lauf bestätigt: nur Systemdaten im Solo-Profil,
