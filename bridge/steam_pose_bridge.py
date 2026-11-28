@@ -3,7 +3,7 @@
 import argparse
 from collections import deque
 from threading import Lock
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import math
 from pathlib import Path
 import secrets
@@ -77,7 +77,6 @@ class CutsceneLink:
         self.pid, self.role = pid, role.decode()
         self.scope = self.pending = self.peer = self.last_view = None
         self.live = False
-        self.local_run_id = None
         self.note = None
         self.last_reply_status = None
         self.next_poll = 0
@@ -189,8 +188,6 @@ class CutsceneLink:
             self.peer = None
         view = {"schema": 1, "game_pid": self.pid, "role": self.role, "attempt_id": self.scope["attempt_id"],
                 "at": self.peer[1] if self.peer else wall, "peer": self.peer[0] if self.peer else None}
-        if self.local_run_id is not None:
-            view["local_run_id"] = self.local_run_id
         # A buffered receive can predate a native epoch change. SteamPipe.send
         # verifies the epoch with the plugin before publishing a new Lua lease.
         new_lease = self.peer is not None and view != self.last_view
@@ -829,7 +826,8 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
     direct_link = None
     revocations = set()
     peer_campaign_seen = peer_new_seen = float('-inf')
-    scenes = CutsceneLink(data, getattr(transport, "game_pid", None), role) if prepare_new_campaign else None
+    scenes = (CutsceneLink(data, getattr(transport, "game_pid", None), role)
+              if prepare_new_campaign and not local_saves else None)
     equipment = GuestEquipmentLink(data, getattr(transport, "game_pid", None), role) if prepare_new_campaign else None
     diagnostics = (SessionDiagnostics(data, transport.game_pid, role.decode(), lobby_files.source_commit)
                    if lobby_files and type(getattr(transport, "game_pid", None)) is int else None)
@@ -1469,7 +1467,6 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                     live = _active_cutscene_guard(data, receipt_scope, scene_stage[2], selection["new_game"],
                                                   load_source.campaign_binding)
                     next_scene_guard = now + .25
-                scenes.local_run_id = load_source.campaign_binding["run_id"] if local_saves else None
                 scenes.bind(scope if live or prepared_start else None, live)
             else:
                 scenes.bind(None, False)
@@ -1546,10 +1543,16 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
         lifecycle.callback(archive_link.clear)
         lifecycle.callback(close_checkpoint)
         if prepare_new_campaign:
-            scenes.clear()
             pool = lifecycle.enter_context(ThreadPoolExecutor(max_workers=1))
             lifecycle.callback(finish_direct)
+        if scenes is not None:
+            scenes.clear()
             lifecycle.callback(scenes.clear)
+        elif local_saves:
+            # Older builds left a scene receipt in this data directory. Native
+            # playback has no dependency on that file or its current readers.
+            with suppress(OSError):
+                remove_status_file(data / "re2_coop_cutscene_peer.json")
         update_lobby(time.monotonic())
         while stop is None or not stop.is_set():
             now = time.monotonic()

@@ -52,12 +52,36 @@ class LocalSaveStartTests(unittest.TestCase):
             self.assertEqual(reopened.join("1234", ammo(10))[1], ammo(9))
             self.assertTrue(all(path.is_file() for path in data.iterdir()))
 
+    def test_local_bridge_starts_with_an_unremovable_old_scene_file(self):
+        class StoppingPeer(DirectPeer):
+            def receive(self):
+                stop.set()
+                return super().receive()
+
+        data = Path(self.enterContext(TemporaryDirectory()))
+        stale = data / 're2_coop_cutscene_peer.json'
+        stale.mkdir()
+        stop = Event()
+        peer = StoppingPeer(b'H', 100, None, Queue(), Queue(), data)
+        setup = LocalHostSaveSession(data, peer, stop)
+
+        run_automatic_bridge(data, peer, 'host', 'guest', stop=stop, local_saves=True,
+                             prepare_new_campaign=setup.enable_new)
+
+        self.assertTrue(stop.is_set())
+        self.assertTrue(stale.is_dir())
+
     def test_connected_bridges_stage_new_game_without_a_save_profile(self):
         class LocalPeer(DirectPeer):
             def forbidden(self, *args):
                 raise AssertionError("local new game accessed the old storage path")
             prepare_new_game = revoke_new_game = current_campaign = forbidden
             save_directory = cloud_status = preparation_window_active = forbidden
+
+            def send(self, message):
+                if message['type'] in ('cutscene_poll', 'cutscene_reply'):
+                    raise AssertionError(f"{self.role!r} used scene control in a local-save campaign")
+                super().send(message)
 
         root = Path(self.enterContext(TemporaryDirectory()))
         wire = [Queue(), Queue()]
@@ -68,6 +92,12 @@ class LocalSaveStartTests(unittest.TestCase):
             data = root / role.decode()
             data.mkdir()
             peers.append(LocalPeer(role, 100+i, None, wire[i], wire[1-i], data))
+            write_json(data / 're2_coop_cutscene_peer.json', {
+                'schema': 1, 'game_pid': 90+i, 'role': (b'G' if i == 0 else b'H').decode(),
+                'attempt_id': 'd'*32, 'local_run_id': 'c'*32, 'at': int(time.time()),
+                'peer': {'event': 'evt_20011', 'occurrence': 1, 'phase': 'ended',
+                         'vote': 1, 'decision': 'host_skipped'},
+            })
 
         def run(peer):
             setup = LocalHostSaveSession(peer.data, peer, stop)
@@ -94,6 +124,11 @@ class LocalSaveStartTests(unittest.TestCase):
                     pass
                 else:
                     guard["staged_load"] = {"id":policy["id"], "requested_at":policy["at"]}
+                    if peer.native_start.is_set():
+                        guard.update(command_id=policy['id'], policy_id=policy['id'], load_request_id=policy['id'],
+                                     prepared_load={'new_game': policy['new_game'], 'scope': policy['lobby_load']},
+                                     load_phase='loading', load_error='', in_title=False,
+                                     load_hold={'phase': 'waiting_for_scene', 'load_request_id': policy['id']})
                 write_json(peer.data / "re2_coop_save_guard.json", guard)
 
         def supervise(function, peer):
@@ -132,6 +167,7 @@ class LocalSaveStartTests(unittest.TestCase):
             host, guest = peers
             for peer in peers:
                 wait(peer, lambda s:s.get("local_saves") and s.get("connected"))
+                self.assertFalse((peer.data / 're2_coop_cutscene_peer.json').exists())
             submit(host.data, "prepare-new-campaign", True)
             for peer in peers:
                 wait(peer, lambda s:s.get("new_game_supported"))
@@ -151,6 +187,11 @@ class LocalSaveStartTests(unittest.TestCase):
                 self.assertEqual(policy["new_game"], selection)
                 attempts.append(policy["lobby_load"]["attempt_id"])
             self.assertEqual(*attempts)
+            for peer in peers:
+                peer.native_start.set()
+            for peer in peers:
+                wait(peer, lambda s: s['lobby']['data']['load_check'].get('reason') == 'start_window_expired')
+                self.assertFalse((peer.data / 're2_coop_cutscene_peer.json').exists())
         finally:
             stop.set()
             for worker in threads:
