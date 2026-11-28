@@ -300,6 +300,8 @@ end
 for _, spec in ipairs({
     {'H', 'pl00_0190_KFF_GazingWalk_F_Loop'},
     {'G', 'pl00_0230_KFF_Jog_LCycle_Loop'},
+    {'H', 'pl00_0160_KFF_Gazing_Idle_F_Loop'},
+    {'G', 'pl00_0160_OFF_Gazing_Idle_F_Loop'},
 }) do
     local role, clip = spec[1], spec[2]
     local f=fixture(0)
@@ -330,8 +332,28 @@ for _, spec in ipairs({
     assert(f.update(role) and f.frame==24 and f.speed==1)
     f.clock, f.pose.observer_sequence, f.pose.motion.frame = 2, 2, 25
     assert(f.update(role) and f.speed>1 and f.frame==24)
-    f.clock, f.pose.observer_sequence, f.pose.motion.name = 2.1, 3, exact
+    f.clock, f.pose.observer_sequence, f.pose.motion.name = 2.1, 3, 'replacement_nonloop_clip'
     assert(f.update(role) and f.speed==1, 'a new clip must not inherit a speed correction')
+end
+
+for _, names in ipairs({
+    {exact, 'pl00_0190_KFF_GazingWalk_F_Loop'},
+    {'pl00_0190_KFF_GazingWalk_F_Loop', exact},
+}) do
+    local f=fixture(0)
+    f.pose.motion.name, f.clip_name = names[1], names[1]
+    f.update(); f.update(); assert(f.update())
+    local writes=f.frame_writes
+    f.pose.observer_sequence, f.pose.motion.name, f.clock = 2, names[2], 1.1
+    assert(f.update() and f.blends==1 and f.drawn)
+    -- The requested clip becomes dominant while the native crossfade is running.
+    f.clip_name, f.frame, f.clock = f.pose.motion.name, 4, 1.15
+    f.pose.motion.frame=20
+    assert(f.update() and f.drawn and f.frame==4 and f.frame_writes==writes,
+        'a visible crossfade must not end with a hard phase seek')
+    assert(f.speed>1 and f.changes==2, 'the new loop must converge without restarting playback')
+    f.pose.observer_sequence, f.pose.motion.frame, f.clock = 3, 24, 1.2
+    assert(f.update() and f.frame==4 and f.frame_writes==writes and f.changes==2)
 end
 
 do
@@ -352,7 +374,8 @@ for scenario=0,3 do
     assert(f.update() and f.drawn and f.frame==50 and f.position.x==1)
     f.clock=1.1
     f.pose.origin.x, f.pose.observer_sequence, f.pose.motion.frame = 3, 2, 10
-    assert(f.update() and f.frame==20 and f.changes==1)
+    assert(f.update() and f.frame==50 and f.changes==1 and f.speed<1,
+        'idle phase corrections must preserve native playback')
     f.pose.motion=nil
     assert(not f.update() and f.destroyed==1 and not f.drawn)
 end
@@ -402,7 +425,8 @@ for _, role in ipairs({'H','G'}) do
     assert(f.update(role) and f.blends==1 and f.destroyed==0)
     f.motion_id, f.clip_name = 9000, 'new_walk_loop'
     f.clock = 8.1
-    assert(f.update(role) and f.drawn and f.frame==20, 'an available clip must take over and align its frame')
+    assert(f.update(role) and f.drawn and f.frame==50 and f.speed<1,
+        'an available loop must take over without a visible phase seek')
 end
 
 do

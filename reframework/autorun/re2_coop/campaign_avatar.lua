@@ -97,10 +97,11 @@ local function matches_node(motion, selected)
         and name == "pl00_0160_KFF_Gazing_Idle_F_Loop"
 end
 
-local function locomotion_loop(name)
+local function continuous_loop(name)
     name = name:lower()
     return name:match("_loop$") ~= nil
-        and (name:find("walk", 1, true) or name:find("jog", 1, true) or name:find("run", 1, true)) ~= nil
+        and (name:find("idle", 1, true) or name:find("walk", 1, true)
+            or name:find("jog", 1, true) or name:find("run", 1, true)) ~= nil
 end
 
 local function set_playback_speed(state, speed)
@@ -385,7 +386,10 @@ function M.new(preview, clock)
         if state.selected and state.showing and crossfade and smooth_curve then
             state.blend_until = at + clip_blend_window
         end
-        state.selected = {bank=selected.bank, id=selected.id, name=selected.name, locomotion_loop=locomotion_loop(selected.name)}
+        -- A visible native crossfade already advances the incoming clip. Seeking
+        -- after it becomes dominant would replace the blended pose with a jump.
+        state.blended_entry = state.blend_until ~= nil
+        state.selected = {bank=selected.bank, id=selected.id, name=selected.name, continuous_loop=continuous_loop(selected.name)}
         state.aligned, state.variant = nil, 0
         next_variant()
         return true
@@ -470,10 +474,12 @@ function M.new(preview, clock)
         end
         state.deadline = now + startup_window
         if state.aligned ~= pose.observer_sequence or state.aligned_run ~= pose.observer_run_id then
-            local smooth = state.selected.locomotion_loop and state.aligned
+            local smooth = state.selected.continuous_loop
+                and (state.aligned or (state.blended_entry and state.variant == 1 and state.showing))
                 and state.aligned_run == pose.observer_run_id
             if not align(state, selected, smooth) then visible(false); return false, 'frame_readback_failed' end
             state.aligned, state.aligned_run = pose.observer_sequence, pose.observer_run_id
+            state.blended_entry = nil
         end
         local placed = apply_pose(pose, at)
         return placed, placed and 'visible' or 'transform_readback_failed'
