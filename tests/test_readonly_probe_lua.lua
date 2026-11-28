@@ -564,3 +564,26 @@ assert(report.prepared_load.checkpoint.digest==command.checkpoint.digest
     and report.prepared_load.reference.slot_id==0 and not report.prepared_load.new_game)
 now=now+1;callback();assert(cp_admissions==1,'checkpoint load repeated')
 print('Schema 5: fresh receipt staging, nonce pinning, loss, paired permit and explicit checkpoint load passed (E2)')
+
+guard.local_mode,guard.campaign_mode,guard.policy=true,false,nil
+binding.runtime,binding.campaign_namespace,mount_ready=false,nil,nil
+binding.local_role,binding.revision,binding.session_id='G',20,'lobby'
+guard.local_binding,guard.allowed_load_calls=binding,0
+function guard:local_ready(v)
+    return protected and v and v.local_role==binding.local_role and guard.local_binding==binding
+end
+function guard:sync_local_policy() return false end
+function guard:sync_campaign_mount() error('local session invoked mount synchronization') end
+loader.phase,loader.new_game,loader.starts='idle',nil,1
+command,campaign_resume=nil,nil
+dofile('reframework/diagnostics/re2_coop_readonly_save_probe.lua')
+now=now+1;callback();frame();frame();callback()
+assert(report.local_role=='G' and report.protection_active and report.protection.local_role=='G')
+assert(not report.runtime_protection and not report.checkpoint_supported and report.new_game_supported)
+submit('local-slot',4,false)
+assert(report.command_error=='local_new_game_required' and guard.policy==nil)
+prepare_new(string.rep('c',32),string.rep('1',32));callback();assert(report.staged_load)
+grant(command.id,true);callback();assert(report.command_error=='' and fresh_calls==2)
+protected=false;now=now+1;callback()
+assert(report.local_role=='G' and report.protection_active and not report.protection and not report.new_game_supported,
+    'guest policy is retained, but a missing connection must not authorize a start')

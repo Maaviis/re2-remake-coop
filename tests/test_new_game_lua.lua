@@ -146,3 +146,14 @@ assert(loader.phase=='loading','namespace was lost after stage')
 mounted=false
 poll()
 assert(loader.phase=='failed' and loader.error=='new_game_protection_lost')
+
+fixture()
+binding.local_role='G'
+local role_installed=false
+function guard:local_ready(v) return role_installed and v.local_role=='G' end
+assert(not controller:ready(selected(),binding),'fresh local receipt admitted before role installation')
+role_installed=true;start()
+state.isBusyMenuMain,state.isTitleMenuOpened=false,false
+poll();assert(loader.phase=='loading','local role dropped on copied binding')
+role_installed=false
+poll();assert(loader.phase=='failed')

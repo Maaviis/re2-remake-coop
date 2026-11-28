@@ -4,7 +4,7 @@ local service_name = 'via.storage.saveService.SaveService'
 local hooks, storage, busy, accessible, current_timestamp, current_scenario = {}, {}, false, true, '639300360000000000', 1
 local originals = 0
 local directory, mount, title, save_slot, detail_slot = 'SAVESERVICE-LINE-0-', './win64_save', true, 0, 4
-local menu_open = true
+local menu_open, player, players_available = true, nil, true
 local setter_works, mount_sets = true, 0
 local static = {
     hasInstance={'System.Boolean',function() return true end},
@@ -71,11 +71,12 @@ sdk = {
     to_int64 = function(value) assert(type(value) == 'number'); return value end,
     get_managed_singleton = function(name)
         if name == manager_name then return manager end
+        if name == 'app.ropeway.PlayerManager' and not players_available then return nil end
         return {call=function(_,m)
             if m=='get_Title' then return title and {} or nil end
             if m=='isTitleMenuOpened' then return menu_open and title end
             if m=='get_IsInTitle' or m=='get_IsTitleSceneEnvironmentLoaded' then return title end
-            if m=='get_CurrentPlayer' then return nil end
+            if m=='get_CurrentPlayer' then return player end
             return false
         end}
     end,
@@ -411,3 +412,52 @@ assert(system(1)==1 and profile_worker()==0,'a different loaded index opened a p
 loaded_checkpoint()
 assert(auto(1)==1);save_slot=0
 assert(worker()==0,'loaded checkpoint opened the scenario payload worker')
+
+-- The ordinary paired package has no mounted campaign. Exercise all managed hooks.
+local local_binding={game_pid=42,run_id=string.rep('1',32),local_role='G',revision=4,session_id=string.rep('c',32)}
+protection.current,protected=local_binding,true
+function protection:matches(v)
+    return protected and self.current and v and self.current.run_id==v.run_id and self.current.local_role==v.local_role
+end
+local mount_reads=0
+for _, m in ipairs({'hasInstance','get_SaveMountPath','get_SaveDirectoryPath','set_SaveMountPath'}) do
+    static[m][2]=function() mount_reads=mount_reads+1; error('local role touched a mount API') end
+end
+guard=dofile('reframework/autorun/re2_coop/save_guard.lua').new(protection)
+assert(guard:activate())
+local function check_role(want)
+    for name in pairs(hooks) do
+        if name~=checkpoint_action..'.update' then
+            local write = not name:match('Load') and not name:match('%.load')
+            local expected=write and want=='G' and 0 or 77
+            assert(call(name)==expected,'native call changed for '..tostring(want)..': '..name)
+        end
+    end
+end
+check_role('G')
+assert(not pcall(guard.allow,guard,ref),'local guest armed the diagnostic save loader')
+guard:sync_campaign_mount(true)
+assert(not guard.campaign_mode and guard:local_ready(local_binding))
+assert(next(guard.writes)==nil and guard.allowed_load_calls==0 and guard.denied_loads==0)
+title=false
+local host={game_pid=42,run_id=string.rep('2',32),local_role='H',revision=5,session_id=local_binding.session_id}
+protection.current,protected=nil,false
+assert(not guard:sync_local_policy(true));check_role('G')
+protection.current,protected=host,true
+assert(not guard:sync_local_policy(true) and not guard:local_ready(host));check_role('G')
+title,menu_open,busy=true,true,true
+assert(not guard:sync_local_policy(true));check_role('G')
+busy=false
+assert(not guard:sync_local_policy(false));check_role('G')
+player={}
+assert(not guard:sync_local_policy(true));check_role('G')
+player=nil
+-- Match the existing title-flow contract when the PlayerManager is absent.
+players_available=false
+assert(guard:sync_local_policy(true) and guard:local_ready(host));check_role('H')
+protection.current=local_binding
+assert(guard:sync_local_policy(true) and guard:local_ready(local_binding));check_role('G')
+protection.current,protected=nil,false
+assert(guard:sync_local_policy(true));check_role(nil)
+assert(guard.local_binding==nil and mount_reads==0,'solo restore or local role called the mount API')
+print('Local guest blocks all managed writes until a safe title; host and returned solo preserve native calls')

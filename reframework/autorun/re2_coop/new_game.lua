@@ -64,6 +64,7 @@ function M.new(guard, loader)
             and guard.policy == nil and guard.allowed_load_calls == 0 and guard.denied_loads == 0
     end
     local function protected(receipt)
+        if receipt and receipt.local_role then return guard_idle() and guard:local_ready(receipt) end
         return guard_idle() and guard.protection:matches(receipt)
             and (not guard.campaign_mode and not receipt.campaign_namespace or guard:campaign_ready(receipt))
     end
@@ -138,7 +139,8 @@ function M.new(guard, loader)
     function self:start(selection, id, receipt)
         if not self:ready(selection, receipt) then return false, 'new_game_title_not_ready' end
         active = {scenario=selection.scenario, difficulty=selection.difficulty}
-        binding = {game_pid=receipt.game_pid,run_id=receipt.run_id,campaign_namespace=receipt.campaign_namespace}
+        binding = {game_pid=receipt.game_pid,run_id=receipt.run_id,local_role=receipt.local_role,
+            campaign_namespace=receipt.campaign_namespace}
         loader.new_game, loader.request_id, loader.started_at = active, id, os.time()
         loader.phase, loader.error = 'closing_menu', ''
         local ok = pcall(function()

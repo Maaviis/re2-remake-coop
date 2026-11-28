@@ -407,3 +407,25 @@ f=checkpoint_campaign()
 assert(not f.hold:arm(id,f.scope,f.reference,nil,{namespace=string.rep('8',32),digest=string.rep('0',64)}))
 assert(not f.hold:arm(id,f.scope,f.reference,nil,{namespace=string.rep('8',32),digest=f.scope.save_digest,extra=true}))
 print('Checkpoint pause: archive/attempt binding, one native load, context loss and common release passed (E2)')
+
+f=fixture()
+local b=f.guard.protection.current
+b.local_role,b.session_id,b.revision='G',f.scope.session_id,f.scope.membership.revision
+function f.guard:local_ready(v) return v.local_role==b.local_role end
+f.guard.policy,f.guard.allowed_load_calls,f.loader.new_game=nil,0,selection
+assert(not f.hold:arm(id,f.scope,nil,selection),'host pause armed against a guest policy')
+b.local_role='H';b.revision=b.revision+1
+assert(not f.hold:arm(id,f.scope,nil,selection),'pause accepted a replaced Steam membership')
+b.revision=b.revision-1;b.session_id='other'
+assert(not f.hold:arm(id,f.scope,nil,selection),'pause accepted a replaced lobby')
+b.session_id=f.scope.session_id
+assert(not f.hold:arm(id,f.scope,f.reference),'a local role acquired native slot admission')
+assert(f.hold:arm(id,f.scope,nil,selection))
+local d=f.status.lobby.data
+d.new_game,d.save_ref,d.save_slot,d.load_check.campaign_start=selection,nil,nil,true
+d.host_id,d.guest_id,d.ready,d.revision='h','g',{h=true,g=true},f.scope.revision
+d.load_check.phase,d.load_check.start='starting',{H=id}
+f.loader.phase,f.pause.ready='loading',true
+f.hold:poll(f.status)
+f.loader.phase,f.pause.phase,f.pause.verified='scene_loaded','held',true
+assert(f.hold:poll(f.status),'local role lost in pause binding')
