@@ -1,6 +1,108 @@
 # Natives Koop-Speichern und Fortsetzen
 
-## Aktueller Policy-Nachweis: Schema 5 (E3)
+## Aktuelle Phasenfreigabe · 28. November
+
+Für neue Laufzeitversuche gilt der von Sasha integrierte
+[Stabilitätsplan auf main `382a7f9`](https://github.com/Maaviis/re2-remake-coop/blob/382a7f9f38e01769d952a1a6ea6d79549e57744d/docs/testing/STABILITY_RECOVERY.md).
+Zuerst Phase A (R01–R04), dann gemeinsamer Kampagnenstart. Die unten stehende
+Checkpoint-E4-Folge setzt die entsprechende Freigabe voraus. Der eigene
+Abbruch-Draft ist als isolierte Dateifassung mit diesem main kompatibel
+geprüft (E2: 532 Pythonfälle, 38 Lua-Suiten, 121 eingebettete Tests).
+Das ist keine Runtime-Integration oder Spielabnahme der Kombination.
+[E2-Beleg](../../validation/checkpoint-stability-compatibility-2026-11-28.json).
+
+Main enthält inzwischen die beobachtete native Slot-0-Anforderung über
+`SaveCheckpointForce.update` und die gebundene System-Schreibfolge nach
+Checkpoint-Laden (#177). Der weiter unten dokumentierte private Worker-Befund
+von `873368c` ist historisch. Die neuen Zulassungen müssen vor weiteren
+Guard-Änderungen als vorhandene Grundlage benutzt werden.
+
+## Normaler Steam-Start: geschützte Lobby beobachtet (E3)
+
+Der historische Paketbuild `873368c` ist inzwischen auch im regulären
+Steam-Spielordner gestartet worden: `steam.exe -applaunch 883710` erzeugt
+den Spielprozess, dessen Plugin die verpackte Bridge mit `--role auto`
+startet. Die bestehenden lokalen Steuerbefehle `create` und
+`prepare-new-campaign` ergeben eine private leere Host-Lobby und passende
+Belege desselben Prozesses: zehn native Speichermethoden, eine gesperrte
+Profildatei und alle 26 Lua-Hooks. Elf Originaldateien blieben separat
+gesichert und gesperrt. Zwölf Audiositzungen sind auf 1 % zurückgelesen.
+
+Der Guard wird beim normalen Einzelspielerstart absichtlich erst nach
+der Kampagnenvorbereitung aktiviert. Ein Schutzbeleg ist vor diesem
+Schritt keine Voraussetzung des Starttests. Menüklicks, Bildprüfung,
+fertige Kampagnenbindung, Weltstart, Speichern und gemeinsame Freigabe
+waren keine Abnahmeziele dieses kurzen Laufs.
+
+Nach dem Beenden sind Profil und Konfiguration einschließlich Identität
+und Inhalt zurückgesichert. Eine verzögerte lokale Steam-Cache-Änderung
+wurde aus der SHA-256-geprüften Originalsicherung in derselben Datei
+zurückgesetzt und sechs Sekunden stabil nachgeprüft. Kein Cloud-Schreibzugriff.
+Dieser Nachweis gehört ausdrücklich zu `873368c`; die später installierte
+Fassung `853cd3e` und andere Pakete benötigen eigene Abnahmen.
+[Bereinigter Steam-/Lobby-/Rücksicherungsbeleg](../../validation/normal-steam-protected-lobby-2026-11-27.json).
+
+## Stand nach der Integration am 27. November 2026
+
+Sasha (@bySenom) hat #173 mit Kopf `ef86a91` übernommen. Der Folgecommit
+`d0c85ac` verbindet Archivtransfer, Build-Abgleich, Vorbereitung und den
+gemeinsamen Fortsetzen-Auftrag mit dem Menü. Der Abbruch-Nachtrag auf Basis
+`c9c4bce` widerruft zusätzlich den eigenen Vorbereitungsbeleg vor dem
+Warten auf den Kampagnen-Worker. Build `873368c` besteht 532 Pythonfälle,
+38 Lua-Suiten und 90 Tests aus seinem tatsächlichen Steam-ZIP (E2).
+[E2-Nachweis](../../validation/checkpoint-controller-cancel-2026-11-27.json).
+
+Build `873368c` bestätigt außerdem den produktiven Controller in echtem
+RE2 (E3): zweimal leerer Szenariokatalog im isolierten Profil → Import →
+eigene Policy/Vormerkung → Erneuerung beendet → modellierte gemeinsame
+Startfreigabe → ein erlaubter, null verweigerte Loads → Slot 0/Leon A/
+Standard/Karte 174/Gebiet 0 mit nativer Pause und Ladekopfzeuge. Der private
+Treiber ruft `arm()` nicht direkt auf. Beim Schließen wird der eigene Beleg
+widerrufen; Thread, Originalprofil, Steam-Cache und ACL sind geprüft beendet
+bzw. zurückgesichert. [E3-Bericht](../../validation/native-checkpoint-controller-2026-11-27.json).
+
+Gast, Lobby und gemeinsamer Start sind dabei modelliert. Die produktive
+Lobby-/UI-Schleife und die gemeinsame Freigabe werden nicht getrieben.
+Normaler Steam-Neustart, neue Lobby und E4 bleiben offen. Die folgenden
+älteren E3-Berichte behalten ihre jeweiligen Quellbuilds; historische Hinweise
+zur damals fehlenden Controller-Anbindung sind durch die Integration überholt.
+Für den aktuellen Vertrag gilt [CHECKPOINT_POLICY_V5.md](CHECKPOINT_POLICY_V5.md);
+die genaue Zwei-Konten-Testfolge steht am Ende dieses Dokuments.
+
+### Installierter Steam-Prüfstand und nächster Speicherbeleg
+
+Der lokale Steam-Spielordner enthält jetzt das tatsächlich geprüfte ZIP
+von `873368c`: 119 installierte Nutzdateien aus 121 ZIP-Dateien, jede gegen
+das Archiv geprüft. 205 Einträge der vorherigen Modordner sind mit Identität
+und Inhalt gesichert; alte Diagnose-Autoruns sind getrennt. Die elf
+Originalsaves, ihr Verzeichnis, Steam-Dateicache und Konfiguration sind nach
+den Tests erneut unverändert geprüft. Die eingebettete Laufzeit lädt die
+installierte Bridge und den Controller. Dies ist eine Installationsprüfung
+(E2), kein Nachweis des normalen Steam-Menüablaufs.
+[Installationsbeleg](../../validation/steam-checkpoint-deployment-2026-11-27.json).
+
+Der unveränderte Controller besteht den erneuten nativen Ladelauf (E3).
+Bei diesem Lauf hält ein vor der Spielerzeugung bereiter lokaler Wächter
+die Audiositzungen der ausgewählten RE2-Instanz auf den vom Nutzer
+gewünschten 1 %. Zwölf Sitzungen sind zurückgelesen; Spiel, Controller,
+Profil und Schutzrechte sind danach geprüft beendet bzw. zurückgesichert.
+[Ladelauf mit Lautstärkeprüfung](../../validation/native-checkpoint-controller-audio-2026-11-27.json).
+
+Ein ergänzender Neuer-Spiel-/Speicherversuch auf einem separaten
+Windows-Desktop erreicht `scene_loaded`, bestätigt innerhalb von 300 Sekunden
+aber keine zehn Sekunden durchgehender Spielfreigabe. Er löst deshalb
+keinen eigenen Checkpoint-Auftrag aus. Der native Endbeleg enthält eine
+Lua-Sperre von `SaveDataManager.saveGameSaveData` ohne im Treiber belegte
+angenommene Anforderungskette, Manager-/Dienstfehlerwerte 2/2 und null
+niedrige Steam-Schreibaufrufe. Das ist ein Befund dieser privaten Route;
+die produktive Neues-Spiel-Policy muss vor einer gemeinsamen Guard-Änderung
+verglichen werden. Der erste offene Übergang ist `scene_loaded` zur
+kontinuierlich steuerbaren Welt vor dem Speicherauftrag. Der sichtbare
+normale Steam-/Menülauf bleibt der nächste Abnahmeschritt. Originalprofil,
+Cache und ACL sind auch nach diesem Versuch zurückgesichert.
+[Übergang und bereinigter Guard-Beleg](../../validation/native-checkpoint-playable-window-2026-11-27.json).
+
+## Lokaler Policy-Nachweis: Schema 5, Build `17d862e` (E3)
 
 Der eigene Reviewentwurf #173 bestätigt mit Build `17d862e` zusätzlich
 die produktive lokale Policy und native Vormerkung: isoliertes Profil
@@ -320,6 +422,9 @@ der aktuellen Ladeberechtigungen.
 
 ### Abnahme mit zwei Steam-Konten (E4, ausstehend)
 
+Erst nach Sashas passender Phasenfreigabe ausführen. Bis dahin gilt die
+[aktuelle Phase-A-Testfolge](https://github.com/Maaviis/re2-remake-coop/blob/382a7f9f38e01769d952a1a6ea6d79549e57744d/docs/testing/TWO_PC_REGRESSION.md).
+
 Die lokale Voraussetzung eines leeren Szenariokatalogs ist bereits in
 einem isolierten E3-Lauf bestätigt: nur Systemdaten im Solo-Profil,
 native Katalogerneuerung mit zweimal null Einträgen vor dem Mount,
@@ -334,30 +439,56 @@ insbesondere ist die kontenübergreifende Verwendbarkeit der Dateien offen.
    und deaktivierter RE2-Cloud verwenden. RE2 beenden, Originaldateien
    einschließlich Steam-Dateicache sichern und ihre Prüfsummen erfassen.
    Das Gastprofil braucht für diesen Versuch einen leeren Szenario-Katalog.
-2. Beide starten RE2 regulär über Steam. Der Host lädt den Gast ein.
+2. Beide starten RE2 regulär über Steam und prüfen 1 % Spielsound.
+   Der Host lädt den Gast ein.
    Eine geschützte neue Kampagne starten. Beide Spieler bestätigen Ort,
    Figur und gegenseitige Bewegung. In der Freigabediagnose muss auf
    beiden Seiten `paired` stehen. Scheitert der Start vorher, je Rolle
    den letzten Übergang in `re2_coop_campaign_release_status.json` erfassen.
-3. Der Host speichert am vereinbarten Ort über F9. Meldung, native
-   Slotnummer, Zeitstempel und Manifestkennung festhalten. Einen weiteren
-   Speichervorgang im entbehrlichen Profil unterbrechen. Nach dem Beenden
-   beider Prozesse alle drei Dateien der letzten vollständigen Generation
-   erneut gegen deren Manifest prüfen.
-4. Nach einem Gastschuss von 10 auf 9 Patronen die Verbindung vor der
-   Host-Bestätigung trennen. Die Unterbrechung auf beiden PCs festhalten.
-   Für **Fortsetzen** beide Spiele regulär über Steam im frischen Titelmenü
-   öffnen und eine neue Lobby erstellen. Der Host wählt unter **Spiel laden**
-   die zuvor gesicherte Generation. Beide bestätigen ihre Bereitschaft und
-   der Host klickt **Spiel starten**. Auf dem Gast bleibt der
-   Einzelspieler-Katalog leer. Vor der Auswahl und nach dem Wiedereinstieg
-   dieselben lokalen Prozess-IDs nachweisen. Die aktuelle native
-   Slotreferenz zusätzlich an die Prüfsumme der ausgewählten Generation
-   binden. Speicherzeitpunkt und nativen Slot-Zeitstempel getrennt
-   protokollieren. Figur, Schwierigkeit, Ort und gegenseitige Bewegung
-   mit Schritt 3 vergleichen. Beide Freigabeprotokolle müssen für denselben
-   neuen Versuch `paired` mit derselben frischen Freigabe melden. Gastinventar
-   mit 9 Patronen und unveränderte Hostausrüstung getrennt prüfen.
+3. Der Host speichert am vereinbarten Ort über F9. Die Meldung
+   **Koop-Checkpoint auf diesem PC gesichert**, den Status `saved`, native
+   Slotnummer, Zeitstempel und Manifestkennung festhalten. Alle drei Dateien
+   dieser Generation gegen das Manifest prüfen. Einen weiteren Speichervorgang
+   ausschließlich im entbehrlichen Profil unterbrechen; dabei den beobachteten
+   Abbruchpunkt festhalten. Nach dem Beenden beider Prozesse muss die letzte
+   vollständige Generation weiterhin verifiziert sein. Unvollständige Dateien
+   dürfen nicht als gültige Generation erscheinen. Eine beobachtete native
+   Phase `saving` belegt noch keinen physischen Schreibzugriff.
+4. Für **Fortsetzen** beide Spiele regulär über Steam im frischen Titelmenü
+   öffnen und eine neue Lobby erstellen. Den Spielsound bei jedem Start auf
+   1 % setzen und zurücklesen. Der Host wählt unter **Spiel laden** die zuvor
+   gesicherte Generation. Beide bestätigen ihre Bereitschaft und der Host
+   klickt **Spiel starten**. Auf dem Gast bleibt der Einzelspieler-Katalog
+   leer. Auf jedem PC vor der Auswahl und nach dem Wiedereinstieg dieselbe
+   lokale Prozess-ID nachweisen; der vorherige Steam-Neustart darf eine neue
+   PID erzeugen. Die aktuelle native Slotreferenz zusätzlich an die Prüfsumme
+   der ausgewählten Generation binden. Speicherzeitpunkt und nativen
+   Slot-Zeitstempel getrennt protokollieren. Figur, Schwierigkeit, Ort und
+   gegenseitige Bewegung mit Schritt 3 vergleichen. Beide Freigabeprotokolle
+   müssen für denselben neuen Versuch `paired` mit derselben frischen
+   Freigabe melden.
 5. Beide Spiele schließen und auf beiden PCs den rückgesicherten
    Einzelspielerbestand und den Dateicache mit Schritt 1 vergleichen.
    Speicherdateien bleiben auf den Testrechnern.
+
+### Anschließende Inventarabnahme (nach Checkpoint-Abstimmung)
+
+Das persönliche Gastinventar folgt erst nach dem nachgewiesenen
+Checkpoint-Ablauf und Sashas Abstimmung. Für den Erstbeitritt ist die reguläre
+Startausrüstung der gewählten Host-Figur die Sollvorgabe. Der aktuelle
+Erstbeitrittspfad kopiert noch die laufende Hostausrüstung
+(`GuestEquipmentLink` → `GuestEquipmentStore.join_with_history`); damit ist
+diese Vorgabe bei einem bereits fortgeschrittenen Host nicht erfüllt.
+
+Für den Wiederbeitritt den tatsächlichen Munitionsstand des Gasts vor und
+nach einem Schuss erfassen. Vor dem Beenden muss der Host den verbleibenden
+Stand bestätigt und in dessen persönlichem Datensatz gespeichert haben.
+Danach den Steam-Neustart-/Fortsetzen-Ablauf aus Schritt 4 wiederholen und
+genau diesen bestätigten Restbestand am Gast zurücklesen. Hostausrüstung
+und Datensätze anderer Steam-Mitspieler müssen unverändert bleiben.
+
+Die vorhandenen E2-Fälle mit einem unbestätigten Schuss und lokalem
+Gastjournal sind gesonderte Unterbrechungsfälle. Sie ersetzen weder diese
+Host-Bestätigung noch eine E4-Abnahme. Welche lokale, noch nicht vom Host
+bestätigte Änderung beim Wiederbeitritt übernommen werden darf, bleibt vor
+einer Änderung des gemeinsamen Inventarvertrags mit Sasha abzustimmen.

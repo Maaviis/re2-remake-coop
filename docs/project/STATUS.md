@@ -1,6 +1,67 @@
 # Anforderungsaudit für RE2 Remake Koop
 
-## Archivgebundener Ladeauftrag: Reviewentwurf Schema 5 (E2/E3)
+## Aktueller Prüfstand und Stabilitätstor · 28. November
+
+Der Abbruch-Draft ist gegen main `382a7f9` mit #177/#181 als isolierte
+Dateifassung geprüft: 532 Pythonfälle, 38 Lua-Suiten und 121 Tests aus dem
+tatsächlichen portablen Export bestehen (E2). Der Export enthält 121
+Dateien; 42 Bridge- und 37 Lua-Dateien sind gegen die geprüfte Fassung
+abgeglichen. Native C++-Quellen sind unverändert, die DLLs wiederverwendet.
+Das Prüfarchiv wurde nicht installiert, kein Branch gemergt und kein neuer
+E3-/E4-Spielnachweis für die Kombination beansprucht.
+[E2-Kompatibilität](../../validation/checkpoint-stability-compatibility-2026-11-28.json).
+
+Der reguläre Steam-Start mit automatischer Bridge, privater Lobby und
+Kampagnenschutz ist separat auf `873368c` beobachtet (E3). Bedienung/Bildprüfung,
+fertige Kampagnenbindung und der vollständige gemeinsame Checkpoint-Ablauf
+sind dadurch nicht abgenommen. Die historische Rücksicherung umfasst auch
+die geprüfte verzögerte lokale Cache-Korrektur. Am 28. November ist bereits
+`853cd3e` installiert; die elf ursprünglichen Saves und die Konfiguration
+stimmen weiterhin mit der Sicherung überein. Diese spätere Installation und
+ihre Cache-Metadaten werden durch die alte `873368c`-Abnahme nicht zertifiziert.
+[Historischer Steam-Beleg](../../validation/normal-steam-protected-lobby-2026-11-27.json).
+
+Die neuen Stabilitätsregeln verlangen zuerst die Zwei-PC-Phase A (R01–R04).
+Der Checkpoint-Draft und #157 sind noch keine freigegebenen Laufzeitstände.
+Erst nach dem passenden Phasentor folgen ihre gemeinsamen Spieltests.
+Ein Known-Good-Eintrag braucht drei vollständige erfolgreiche Läufe mit
+demselben Build auf verschiedenen PCs und Steam-Konten. Projekt-Score
+weiter 57/100; keine automatische Neubewertung durch grüne E2-Prüfungen.
+[Aktueller Stabilitätsplan](https://github.com/Maaviis/re2-remake-coop/blob/382a7f9f38e01769d952a1a6ea6d79549e57744d/docs/testing/STABILITY_RECOVERY.md).
+
+## Fortsetzen nach Sashas Integration: Abbruch prüfen (E2)
+
+Der normale Steam-Spielordner enthält jetzt den geprüften Build `873368c`
+(119 Nutzdateien; Installations-/Rücksicherungsprüfung E2). Der erneute
+Controller-Wiedereinstieg in echtem RE2 besteht, einschließlich zwölf auf
+1 % zurückgelesener RE2-Audiositzungen (E3). Der zusätzliche Speichertest
+auf einem Hintergrunddesktop ist weiterhin kein Speicherbeleg: keine
+stabile Spielfreigabe, kein eigener Auftrag, `saveGameSaveData` im
+Guard-Endbeleg gesperrt. Die Abweichung ist gegen den produktiven
+Neues-Spiel-Pfad zu prüfen; normaler Steam-/Menülauf und E4 bleiben offen.
+[Details und bereinigte Belege](../campaign/NATIVE_CHECKPOINT.md#installierter-steam-prüfstand-und-nächster-speicherbeleg).
+
+Der Folgeprüfstand `873368c` baut auf main `c9c4bce` mit dem von Sasha
+integrierten Fortsetzen-Controller auf. Beim Abbruch oder Verlust der
+Validierung wird der eigene Vorbereitungsbeleg vor dem Warten auf den
+Kampagnen-Worker widerrufen. Späte Startfreigaben können ihn nicht mehr
+verwenden; ein inzwischen ersetzter Beleg und das Archiv bleiben erhalten.
+
+532 Pythonfälle, 38 Lua-Suiten und 90 Tests aus dem tatsächlichen
+121-Dateien-Steam-ZIP bestehen (E2). Ein zusätzlicher E3-Lauf von `873368c`
+bestätigt Vorbereitung, eigene Policy, native Vormerkung und genau einen
+Load bis zur Welt mit Ladekopfzeuge und nativer Pause über den produktiven
+Controller. Der lokale Treiber ruft `arm` nicht selbst auf. Der eigene
+Beleg ist beim Schließen widerrufen; Controller-Thread, Originalprofil,
+Steam-Cache und ACL sind geprüft beendet bzw. zurückgesichert.
+
+Eine echte Hostinstanz, modellierte Lobby/Gegenstelle und Startfreigabe:
+produktive Lobby-/UI-Schleife, normaler Steam-Neustart/neue Lobby und E4
+stehen aus. Die historischen E3-Messwerte behalten ihre Quellbuilds.
+[E2-Nachweis](../../validation/checkpoint-controller-cancel-2026-11-27.json).
+[E3-Controllerlauf](../../validation/native-checkpoint-controller-2026-11-27.json).
+
+## Archivgebundener Ladeauftrag: übernommene Grundlage (E2/E3)
 
 **Integration am 27. November 2026.** Die Steam-Lobby überträgt den gewählten
 Host-Checkpoint und bindet den Schema-5-Controller auf beiden Rollen an.
@@ -10,7 +71,7 @@ Gastinventar in getrennten Regressionstests (E2). Der frühere E3-Lauf
 und seine Buildnummer sind unten aufgeführt. Der gemeinsame Lauf über zwei
 Steam-Konten mit leerem Gastprofil steht aus.
 
-Der eigene Draft implementiert die lokale Schema-5-Policy, die native
+Die übernommene Grundlage implementiert die lokale Schema-5-Policy, die native
 Vormerkung und Zulassung sowie den anschließenden Pausen-/Checkpointvergleich.
 Archiv-Digest und gemeinsamer Versuch bleiben gleich; lokale Referenzen und
 Vorbereitungsnonces dürfen abweichen. Ein abgelöster oder abgelaufener Beleg
