@@ -142,7 +142,10 @@ local function definition(name)
     if name:match('EventOrder$') then values.Play=1 end
     if name:match('Phase$') then values.Play=8;values.Finish=12 end
     function d:get_fields()
-        return {{is_static=function() return true end,get_name=function() return 'EV000' end,get_data=function() return 20000 end}}
+        local function event(name, id)
+            return {is_static=function() return true end, get_name=function() return name end, get_data=function() return id end}
+        end
+        return {event('EV000',20000), event('EV011',20011), event('CF001',10001)}
     end
     function d:get_field(key)
         return {is_static=function() return true end,get_data=function() return values[key] end}
@@ -214,9 +217,83 @@ package.loaded['re2_coop.cutscene_test_peer']={
             local d=doc(sim_role,received); d.simulated=true; d.at=os.time(); return d
         end
     end,publish=function(r) publication=r end}
-local ok=pcall(dofile,'reframework/autorun/re2_coop_cutscenes.lua')
+-- Replay the first transition from b3ac2eb on the shipping entry point.
+-- Guest arrival at the car was observed. Host car entry below is the native
+-- retry we want to remain possible while the host still has no guest reply.
+local function consumer_transition(role, host_skipped)
+    local old_fs,old_json,old_clock,old_key=fs,json,os.clock,reframework.is_key_down
+    local old_calls=calls
+    calls={}
+    local time_ms,input_reads=0,0
+    local local_pid=role=='H' and 101 or 202
+    local receipt={schema=1,role=role,game_pid=local_pid,attempt_id=string.rep('6',32),
+        local_run_id=string.rep('5',32)}
+    local membership={schema=1,revision=1,role=role,game_pid=local_pid}
+    local files={['re2_coop_cutscene_peer.json']=receipt,['re2_coop_native_peer.json']=membership,
+        ['re2_coop_local_session.json']={schema=1,local_role=role,game_pid=local_pid,run_id=receipt.local_run_id,revision=1}}
+    fs={read=function(path) return files[path] and path or '' end}
+    json={load_string=function(path) return files[path] end,dump_file=function() return true end}
+    os.clock=function() return time_ms/1000 end
+    reframework.is_key_down=function() input_reads=input_reads+1; return false end
+    dofile('reframework/autorun/re2_coop_cutscenes.lua')
+    local function sample(ms,phase,skipped)
+        time_ms=ms
+        wall=1234+math.floor(ms/1000)
+        receipt.at,membership.at=wall,wall
+        receipt.peer=phase and {event='evt_20011',occurrence=1,phase=phase,
+            vote=skipped and 1 or 0,decision=skipped and 'host_skipped' or 'none'}
+        tick()
+    end
+    local function receiver(id,address)
+        local fields={get_IsCameraEvent=true,get_ID=id,get_Skiped=false}
+        local info=object(root..'timeline.PerformanceInfo',address,fields)
+        local native={get_State=4,get_CurrentEventInfo=info}
+        local perf=object(timeline,address+1,native)
+        return perf,native,info,fields
+    end
+    local truck,truck_state,truck_info,truck_fields=receiver(20011,701)
+    camera_fields._ActiveCameraEventInfo=truck_info
+    local function play(perf,state)
+        if state.get_State==4 then invoke(timeline,'playStart',perf,function() state.get_State=5 end) end
+    end
+    sample(0); play(truck,truck_state)
+    sample(723,'waiting'); play(truck,truck_state)
+    sample(1729,'playing'); play(truck,truck_state)
+    assert(truck_state.get_State==5,'fixture must reach the first native scene on '..role)
+    if role=='H' and host_skipped then
+        invoke(event_manager,'skipEventPauseUI',camera,function() truck_fields.get_Skiped=true end)
+    end
+    if role=='H' then sample(6824,'playing') else sample(6824,'ended',host_skipped) end
+    invoke(timeline,'updateCleanup',truck,function() truck_state.get_State=7 end)
+    local car,car_state=receiver(10001,801)
+    local plays_at_first_car_retry
+    -- No later guest acknowledgement in either host recording. Exercise the
+    -- same loss on the guest as a second, synthetic ordering.
+    for _,ms in ipairs({9033,11199,37483,120000}) do
+        sample(ms); play(car,car_state)
+        if ms==9033 then plays_at_first_car_retry=car_state.get_State==5 end
+    end
+    local clean=not next(hooks) and #updates==0 and #frames==0 and input_reads==0
+    hooks,updates,frames,calls={},{},{},old_calls
+    fs,json,os.clock,reframework.is_key_down=old_fs,old_json,old_clock,old_key
+    camera_fields._ActiveCameraEventInfo=nil
+    wall=1234
+    return plays_at_first_car_retry,car_state.get_State==5,clean
+end
+for _,host_skipped in ipairs({true,false}) do
+    local host_car,host_eventual,host_clean=consumer_transition('H',host_skipped)
+    local guest_car,guest_eventual,guest_clean=consumer_transition('G',host_skipped)
+    assert(host_eventual and guest_eventual,
+        'consumer blocked native evt_10001 after evt_20011 with no subsequent scene receipt: H='..
+        tostring(host_eventual)..' G='..tostring(guest_eventual))
+    assert(host_car and guest_car,'native car playback must start on the first eligible tick on both PCs')
+    assert(host_clean and guest_clean,'consumer must leave scene hooks, menu inputs and frame callbacks unregistered')
+end
+print('Consumer lets both roles advance to the next native scene during a sustained receipt gap')
+
+local ok=pcall(dofile,'reframework/diagnostics/re2_coop_cutscene_sync_experiment.lua')
 assert(ok and hooks[timeline..'.playStart'] and hooks[manager..'.requestPlayAndFinishEvent'],
-    'normal autorun must install typed movie and camera start gates')
+    'experimental diagnostic must install typed movie and camera start gates')
 local info_fields={get_IsCameraEvent=false,get_ID=20000,get_EnableSkip=true}
 local info=object(root..'timeline.PerformanceInfo',201,info_fields)
 local content_fields={get_CurrentOrder=1,get_IsPause=false,get_EventID=20000}
@@ -530,4 +607,4 @@ assert(calls.requestSkip==skip_count+1)
 mf.get_CurrentPhase=12
 invoke(player,'doUpdateFinish',local_movie,function() mf.get_CurrentPhase=0 end);read_receipts()
 assert(emitted.phase=='ended' and emitted.decision=='none' and emitted.attempt_id==real.attempt_id)
-print('Native host completion and local-save guest follow passed for the packaged Lua entry point')
+print('Experimental diagnostic verified native host completion and local-save guest follow in the fixture')
