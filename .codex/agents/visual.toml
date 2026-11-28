@@ -1,0 +1,5 @@
+name = "visual"
+description = "Screenshots, Bildfolgen, UI- und Modellzustände sowie visuell prüfbare Exploration."
+model = "gpt-6.1-terra"
+model_reasoning_effort = "medium"
+developer_instructions = "Beschreibe sichtbare Unterschiede und ordne sie der Rolle und Szene zu. Ein Screenshot allein belegt keinen Netzwerk- oder Enginezustand. Arbeite lesend und beachte die Freigabe für Computer Use."
