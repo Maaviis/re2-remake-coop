@@ -79,6 +79,7 @@ local function fixture(scenario, preview)
         else assert(name=='setLayerCount(System.UInt32)') end
     end}
     local renderer = {call=function(_, name)
+        if f.unreadable_mesh and name=='get_MeshReady' then error('unsupported mesh') end
         if name=='get_MeshReady' or name=='get_MaterialReady' or name=='get_SkinningMesh' then return f.ready end
         assert(name=='setMesh(via.render.MeshResourceHolder)' or name=='set_Material(via.render.MeshMaterialResourceHolder)')
     end}
@@ -193,6 +194,7 @@ local function fixture(scenario, preview)
             end,
             create_resource=function(_, path)
                 f.paths[#f.paths+1]=path
+                if path==f.missing_resource then return nil end
                 return {create_holder_global=function() return path end}
             end,
             create_instance=function(name)
@@ -217,6 +219,49 @@ local function fixture(scenario, preview)
         return f.instance:update(player,f.pose,viewer_role or (preview and 'H' or 'G'))
     end
     return f
+end
+
+for _,role in ipairs({'H','G'}) do
+    local family=role=='H' and 'pl10' or 'pl00'
+    local folder='SectionRoot/Character/Player/'..family..'00/'
+    local candidate=family..'02'
+    for _,failure in ipairs({'missing_mesh','missing_material','pending_mesh','pending_parts','unreadable_mesh'}) do
+        local f=fixture(0)
+        f.pose.observer_run_id='first'
+        f.pose.body_model=candidate
+        if failure=='missing_mesh' or failure=='missing_material' then
+            f.missing_resource=folder..candidate..'/'..candidate..(failure=='missing_mesh' and '.mesh' or '.mdf2')
+        else
+            f.ready=failure~='pending_mesh'
+            f.parts_ready=failure~='pending_parts'
+            f.unreadable_mesh=failure=='unreadable_mesh'
+        end
+        f.update(role); f.update(role)
+        f.unreadable_mesh=false
+        f.update(role)
+        if failure=='pending_mesh' or failure=='pending_parts' then
+            f.now=f.now+6
+            f.update(role)
+        end
+        f.ready,f.parts_ready=true,true
+        for _=1,4 do f.update(role) end
+        assert(f.drawn and f.destroyed>=1 and f.created==2,
+            role..' '..failure..' must rebuild once with its standard body')
+        assert(table.concat(f.paths,' '):find('/'..family..'01/'..family..'01.mesh',1,true))
+        local path_count=#f.paths
+        f.update(role); assert(#f.paths==path_count)
+        f.pose.observer_run_id='second'
+        f.missing_resource=nil
+        f.update(role); f.update(role); f.update(role)
+        assert(f.drawn and f.created==3 and f.paths[path_count+1]:find('/'..candidate..'/'..candidate..'.mesh',1,true),
+            'a new peer run may use a now available body')
+    end
+    for _,part in ipairs({'50','70'}) do
+        local f=fixture(0)
+        f.pose.body_model=family..part
+        f.update(role)
+        assert(f.paths[1]:find('/'..family..'01/'..family..'01.mesh',1,true),'head or hair cannot replace the body')
+    end
 end
 
 do

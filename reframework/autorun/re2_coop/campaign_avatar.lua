@@ -257,6 +257,7 @@ function M.new(preview, clock)
     local smooth_curve = enum_value("via.motion.InterpolationCurve", "Smooth")
     local self = {}
     local state, retry_at, retry_reason
+    local rejected_body, rejected_run
 
     local function draw_object(object, enabled)
         if object:call("get_DrawSelf") == enabled then return end
@@ -286,6 +287,13 @@ function M.new(preview, clock)
             end
         end
         state, retry_at, retry_reason = nil, nil, nil
+        rejected_body, rejected_run = nil, nil
+    end
+
+    local function reject_body(body, run)
+        self:clear()
+        rejected_body, rejected_run = body, run
+        return false, 'observed_body_unavailable'
     end
 
     local function bind_mesh(part, model)
@@ -321,7 +329,11 @@ function M.new(preview, clock)
         state.transform = assert(object:call("get_Transform"))
         visible(false)
         assert(place(state.transform, pose), "initial avatar pose readback failed")
-        bind_mesh(state, body)
+        if body == assets.body then
+            bind_mesh(state, body)
+        elseif not pcall(bind_mesh, state, body) then
+            return false, 'observed_body_unavailable'
+        end
         state.motion = assert(object:call("createComponent(System.Type)", motion_type))
         assert(state.motion:get_address() ~= source:get_address(), "avatar motion aliases the local player")
         configure_banks(state.motion, banks)
@@ -461,12 +473,20 @@ function M.new(preview, clock)
         -- Only adopt an observed body belonging to the character this role portrays.
         local body = assets.body
         if type(pose.body_model)=='string' and pose.body_model:match('^pl[01]0%d%d$')
+            and pose.body_model~=assets.head and pose.body_model~=assets.hair
             and pose.body_model:sub(1,4)==assets.folder:sub(1,4) then body=pose.body_model end
+        if rejected_body==body and rejected_run==pose.observer_run_id then
+            body=assets.body
+        else
+            rejected_body, rejected_run=nil,nil
+        end
         if state and (state.assets ~= assets or state.body ~= body) then self:clear() end
         local now = os.time()
         if retry_at and now < retry_at then return false, retry_reason end
         if not state then
-            if not build(player, assets, body, pose) then
+            local built, reason=build(player, assets, body, pose)
+            if not built then
+                if reason=='observed_body_unavailable' then return reject_body(body,pose.observer_run_id) end
                 retry_at, retry_reason = now + 1, 'motion_banks_unavailable'
                 return false, retry_reason
             end
@@ -474,7 +494,11 @@ function M.new(preview, clock)
         end
         if not sdk.is_managed_object(state.object) then self:clear(); return false, 'object_lost' end
         local at = clock()
-        local ready = init_layer(now)
+        local available,ready = pcall(init_layer,now)
+        if not available then
+            if body~=assets.body then return reject_body(body,pose.observer_run_id) end
+            error(ready)
+        end
         if not ready or not same_clip(state.selected, selected) then
             local reason = ready and 'clip_pending' or 'mesh_or_skeleton_pending'
             local changed = ready and (now < state.deadline or state.aligned) and select_clip(selected, at)
@@ -484,7 +508,9 @@ function M.new(preview, clock)
                 state.deadline = now + startup_window
                 return apply_pose(pose, at), 'clip_unavailable_using_previous'
             end
-            if now >= state.deadline then self:clear(); retry_at, retry_reason = now + 1, reason
+            if now >= state.deadline then
+                if not ready and body~=assets.body then return reject_body(body,pose.observer_run_id) end
+                self:clear(); retry_at, retry_reason = now + 1, reason
             else
                 if changed and state.blend_until and parts_ready() then
                     return apply_pose(pose, at), 'clip_blending'
@@ -509,7 +535,10 @@ function M.new(preview, clock)
         if not parts_ready() then
             visible(false)
             local reason = 'avatar_parts_pending'
-            if now >= state.deadline then self:clear(); retry_at, retry_reason = now + 1, reason end
+            if now >= state.deadline then
+                if body~=assets.body then return reject_body(body,pose.observer_run_id) end
+                self:clear(); retry_at, retry_reason = now + 1, reason
+            end
             return false, reason
         end
         state.deadline = now + startup_window
