@@ -78,6 +78,8 @@ class CutsceneLink:
         self.scope = self.pending = self.peer = self.last_view = None
         self.live = False
         self.local_run_id = None
+        self.note = None
+        self.last_reply_status = None
         self.next_poll = 0
         self.history_scope = self.last_scene = None
         self.last_by_event = {}
@@ -94,6 +96,7 @@ class CutsceneLink:
         self.scope = self.pending = self.peer = self.last_view = None
         self.live = False
         self.next_poll = 0
+        self.last_reply_status = None
         remove_status_file(self.peer_file)
 
     def bind(self, scope, live):
@@ -153,7 +156,9 @@ class CutsceneLink:
             return
         # Never stamp a delayed reply as a new observation. The local poll
         # preceded the remote read, and the remote reports its Lua sample age.
+        reply_status = None
         if self.pending and now - self.pending[1] >= 1.5:
+            reply_status = 'reply_timeout'
             self.pending = None
         if (self.live and message and message["role"] != self.role
                 and all(message[key] == value for key, value in self.scope.items())):
@@ -166,8 +171,20 @@ class CutsceneLink:
                 _, sent, stamp = self.pending
                 self.pending = None
                 age = message["age"]
-                self.peer = ((message["state"], stamp - age, sent + 2 - age)
-                             if now < sent + 2 - age and self._advance(message["state"]) else None)
+                self.peer = None
+                if message["state"] is None:
+                    reply_status = 'peer_sample_unavailable'
+                elif now >= sent + 2 - age:
+                    reply_status = 'peer_sample_expired'
+                elif not self._advance(message["state"]):
+                    reply_status = 'peer_state_out_of_order'
+                else:
+                    self.peer = (message["state"], stamp - age, sent + 2 - age)
+                    reply_status = 'peer_sample_received'
+        if reply_status and reply_status != self.last_reply_status:
+            if self.note:
+                self.note("CUTSCENE", reply_status)
+            self.last_reply_status = reply_status
         if self.peer and (now >= self.peer[2] or not 0 <= wall - self.peer[1] <= 2):
             self.peer = None
         view = {"schema": 1, "game_pid": self.pid, "role": self.role, "attempt_id": self.scope["attempt_id"],
@@ -574,9 +591,20 @@ class SteamPipe:
         if reply == b"N":
             self.role = self.epoch = None
             return None
+        scene = reply.startswith(b"C")
+        if scene:
+            reply = reply[1:]
         if len(reply) < PIPE_HEADER_SIZE or reply[:1] not in (b"H", b"G"):
             raise OSError("invalid RE2 pose pipe response")
         self.role, self.epoch = reply[:1], reply[1:PIPE_HEADER_SIZE]
+        if scene:
+            # The unordered channel only carries renewable polls and replies.
+            try:
+                message = v1.decode(reply[PIPE_HEADER_SIZE:], steam_pose=True)
+            except v1.ProtocolError:
+                return None
+            if message["type"] not in ("cutscene_poll", "cutscene_reply"):
+                return None
         return reply[PIPE_HEADER_SIZE:] or None
 
     def _receive_batch(self, reply):
@@ -599,13 +627,18 @@ class SteamPipe:
         return self._pending_poses.popleft()
 
     def send(self, message):
-        self.send_payload(_encode(message), diagnostic=message["type"] in ("coop_log", "coop_log_ack"))
+        self.send_payload(_encode(message), diagnostic=message["type"] in ("coop_log", "coop_log_ack"),
+                          scene=message["type"] in ("cutscene_poll", "cutscene_reply"))
 
-    def send_payload(self, payload, *, diagnostic=False):
+    def send_payload(self, payload, *, diagnostic=False, scene=False):
         if not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_PAYLOAD:
             raise ValueError("invalid RE2 Steam payload")
         try:
-            if self.epoch is None or self.request(b"S" + self.epoch + payload) != b"S":
+            command = b"C" if scene else b"S"
+            response = self.request(command + self.epoch + payload) if self.epoch is not None else None
+            if scene and response == b"D":
+                return  # The epoch matched. A fresh challenge will retry this dropped datagram.
+            if response != b"S":
                 raise OSError("RE2 Steam send failed or the peer changed")
         except OSError:
             if not diagnostic:
@@ -802,6 +835,8 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                    if lobby_files and type(getattr(transport, "game_pid", None)) is int else None)
     if diagnostics:
         lobby_files.on_error = diagnostics.error
+        if scenes is not None:
+            scenes.note = diagnostics.note
     scene_stage = None
     next_scene_guard = 0.0
     checkpoint_controller = checkpoint_binding = checkpoint_request_seen = None
