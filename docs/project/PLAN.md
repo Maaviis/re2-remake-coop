@@ -1,5 +1,31 @@
 # Arbeitsplan: RE2 Remake Koop
 
+## Speichern und Fortsetzen nach der MVC-Umstellung · 28. November
+
+Maaviis/Codex richtet diesen Bereich auf main `09b98b3` und den
+Verbraucherentwurf #183 (`ee24fc2`) aus: native lokale Host-Spielstände,
+kein separater Koop-Ordner beim Spielstart, geschützte private Gastdateien.
+Der unten dokumentierte Ordner-/Schema-5-Entwurf ist dafür keine aktive
+Verbraucherlösung mehr. Die historischen E3-Belege behalten ihre Quellbuilds.
+
+Der Offline-Baustein prüft jetzt den vollständigen ausgewählten Dateisatz
+vor der Kontoumsetzung: drei Quellhashes, Signaturen und gemeinsame Kontohülle;
+danach unveränderliches Komplettresultat. 50 gezielte Fälle bestehen,
+darunter 23 Formatfälle auch unter optimiertem Python. Der reale historische
+Slot-0-Dateisatz ergibt offline exakt die unabhängigen C#-Referenzhashes (E2).
+
+Nächster nativer Schritt ist die Beobachtung, wie RE2 Hostbytes am frischen
+Gasttitel als verwendbaren Slot erkennen könnte. Der MVC-Kandidat hat noch
+keinen nativen Datenanbieter dafür. Der konkrete Aufruf-/Policyentwurf und
+die Negativfälle bei ausbleibenden Nachrichten stehen in
+[MVC_CONTINUE_CONTRACT.md](../campaign/MVC_CONTINUE_CONTRACT.md).
+Sasha stimmt die gemeinsamen Übergänge mit dem anderen Entwickler ab.
+Keine Runtime-Integration während der laufenden Stabilitätsabnahme #184.
+Normales Steam-Neustarten, gemeinsames Fortsetzen mit zwei Konten und
+native Abbruchsicherheit des MVC-Host-Spielstands bleiben nachzuweisen.
+Persönliches Gastinventar folgt erst nach dem abgestimmten Checkpointnachweis.
+Score weiterhin 57/100; Kampagnenstart/Speichern 65/100 bei 20 % Gewicht.
+
 ## Archivgebundener Ladeauftrag: Reviewentwurf Schema 5 (E2/E3)
 
 Der eigene Draft implementiert die lokale Schema-5-Policy, die native

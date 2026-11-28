@@ -1,5 +1,35 @@
 # Anforderungsaudit für RE2 Remake Koop
 
+## MVC-Fortsetzen: Formatbaustein E2, native Gastbereitstellung offen
+
+Stand 28. November: main `09b98b3` und #183 (`ee24fc2`) verwenden native
+Host-Spielstände. Der Verbraucherstart darf keinen separaten Koop-Ordner
+voraussetzen. Die älteren Archiv-/Schema-5-Einträge unten dokumentieren
+frühere Implementierungen und Messungen; sie belegen keinen fertigen
+MVC-Continue-Ablauf. Die gemeinsame Abnahme läuft in #184.
+
+Der Forschungs-Draft #182 prüft nun vollständige Dateisätze im Speicher,
+ohne Bridge- oder Paketanbindung. 50 gezielte Tests bestehen; die 23
+Formatfälle bestehen auch unter `-O` und sind unabhängig gegengeprüft.
+Für die drei historischen nativen Slot-0-Dateien stimmen Ableitung und
+Rückumsetzung mit der unabhängigen C#-Referenz bzw. den Originalbytes überein.
+Quellidentitäten und Dateien bleiben unverändert. Dies ist E2; kein neuer
+Spielstart oder nativer Ladevorgang.
+[Messbericht](../../validation/checkpoint-save-set-format-2026-11-28.json).
+
+Die frühere E3-Prüfung auf `873368c` isoliert die Kontobindung: Import 3/3,
+bei synthetisch anderer Kennung keine Referenz aus `getSaveFileDetail(1, 0)`,
+`checkpoint_catalog_timeout`, null Loads; nach Rückumsetzung wieder geladene
+Welt. Ein echtes fremdes Konto wurde nicht geprüft. Im neuen MVC-Pfad fehlt
+zuerst die native Lesebereitstellung dieser Daten am Gasttitel. Gemeinsame
+Policy und Gastschutz dürfen für diesen Schritt nicht abgeschwächt werden.
+[Abstimmungsentwurf und Abnahmefolge](../campaign/MVC_CONTINUE_CONTRACT.md).
+
+Native Speicherung mit Abbrucherhalt, normales Steam-Neustarten und E4 des
+vollständigen Fortsetzens bleiben offen. Kein neuer Score: gesamt 57/100,
+Kampagnenstart/Speichern 65/100. Persönliches Gastinventar ist zurückgestellt,
+bis der Checkpointablauf im Spiel nachgewiesen und mit Sasha abgestimmt ist.
+
 ## Archivgebundener Ladeauftrag: Reviewentwurf Schema 5 (E2/E3)
 
 **Integration am 27. November 2026.** Die Steam-Lobby überträgt den gewählten
