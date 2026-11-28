@@ -98,6 +98,26 @@ local function campaign_context(player)
         scene = scene, area = area}, true
 end
 
+-- Publish only a stock player resource ID, never a peer-supplied resource path.
+local function resource_model(holder, suffix)
+    local path = holder and holder:call("get_ResourcePath")
+    if type(path) ~= "string" then return end
+    path = path:lower():gsub("\\", "/"):gsub("^natives/stm/", ""):gsub("%.%d+$", "")
+    local folder, part, file = path:match("^sectionroot/character/player/(pl[01]000)/(pl[01]0%d%d)/(pl[01]0%d%d)%." .. suffix .. "$")
+    if part and part == file and part:sub(1,4) == folder:sub(1,4) then return part end
+end
+
+local function native_body(manager)
+    local condition = manager:call("get_CurrentPlayerCondition")
+    local changer = condition and condition:call("get_CostumeChanger")
+    local mesh = changer and changer:call("get_Body")
+    if mesh then
+        local id = resource_model(mesh:call("getMesh"), "mesh")
+        if id and resource_model(mesh:call("get_Material"), "mdf2") == id then return id end
+    end
+end
+
+local body_at, body_attempt, body_player, body_scene, sampled_body
 local function read_pose()
     local manager = sdk.get_managed_singleton(sdk.game_namespace("PlayerManager"))
     local player = manager and manager:call("get_CurrentPlayer")
@@ -116,6 +136,12 @@ local function read_pose()
     if unit == nil then return end
     local motion_ok, motion = pcall(read_motion, player, context ~= nil)
     if context then
+        local now = os.time()
+        if body_at ~= now or body_attempt ~= context.attempt_id or body_scene ~= context.scene or body_player ~= context.player then
+            local ok, id = pcall(native_body, manager)
+            sampled_body = ok and id or nil
+            body_at, body_attempt, body_player, body_scene = now, context.attempt_id, context.player, context.scene
+        end
         local area_ok, area = pcall(campaign.read_area)
         local scene_ok, scene = pcall(campaign.scene_address)
         local current = manager:call("get_CurrentPlayer")
@@ -156,6 +182,7 @@ local function observe()
         position = xyz,
         rotation = quaternion,
         motion = motion,
+        body_model = context and sampled_body,
         campaign_attempt_id = attempt,
         campaign_area = area,
         campaign_local_context = context and {request_id = context.request_id,

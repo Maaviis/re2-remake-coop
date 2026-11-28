@@ -19,7 +19,7 @@ from checkpoint_archive_link import CheckpointArchiveLink
 from lobby_sync import LobbyFiles, LobbyGuest, LobbyHost, checkpoint_scope, remove_status_file, write_json
 from load_preflight import CHECK_INTERVAL, NativeSaveSource, read_staged_load
 from load_witness import _read_json
-from observer import MAX_OBSERVATION_AGE, player_proposal, read_sample, valid_campaign_area, valid_campaign_attempt, valid_motion
+from observer import MAX_OBSERVATION_AGE, player_proposal, read_sample, valid_body_model, valid_campaign_area, valid_campaign_attempt, valid_motion
 from pose_bridge import lock_data_directory
 from protocol import v1
 from save_catalog import SaveCatalog
@@ -254,7 +254,7 @@ def _valid_pose(value, now=None):
     if not isinstance(value, dict):
         return False
     required = {"position", "rotation", "observer_sequence", "observer_run_id", "tdb", "observed_at"}
-    if not required <= value.keys() or value.keys() - required - {"motion", "campaign_attempt_id", "campaign_area"}:
+    if not required <= value.keys() or value.keys() - required - {"motion", "campaign_attempt_id", "campaign_area", "body_model"}:
         return False
     stamp, sequence, run = (value[key] for key in ("observed_at", "observer_sequence", "observer_run_id"))
     if (type(stamp) is not int or not 0 < stamp <= v1.MAX_SAFE_INTEGER
@@ -265,9 +265,10 @@ def _valid_pose(value, now=None):
         return False
     if value["position"] is None or value["rotation"] is None:
         return (value["position"] is value["rotation"] is None
-                and not value.keys() & {"motion", "campaign_attempt_id", "campaign_area"})
+                and not value.keys() & {"motion", "campaign_attempt_id", "campaign_area", "body_model"})
     return (_vectors(value, "position", 3) and _vectors(value, "rotation", 4)
             and math.hypot(*value["rotation"]) > 0
+            and ("body_model" not in value or ("campaign_area" in value and valid_body_model(value["body_model"])))
             and ("motion" not in value or valid_motion(value["motion"]))
             and ("campaign_attempt_id" not in value or valid_campaign_attempt(value["campaign_attempt_id"]))
             and ("campaign_area" not in value or ("campaign_attempt_id" in value
@@ -324,6 +325,7 @@ class PoseHost:
         previous = self.state.state["players"][player]
         cleared = {**previous, "position": None, "rotation": None}
         cleared.pop("motion", None)
+        cleared.pop("body_model", None)
         cleared.pop("campaign_attempt_id", None)
         cleared.pop("campaign_area", None)
         event = self._emit(player, cleared)
@@ -1742,6 +1744,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                     if "campaign_attempt_id" in sample and not peer_supports_campaign():
                         sample.pop("campaign_attempt_id")
                         sample.pop("campaign_area", None)
+                        sample.pop("body_model", None)
                     key = (sample["run_id"], sample["sequence"])
                     if key != last_sample:
                         if host:

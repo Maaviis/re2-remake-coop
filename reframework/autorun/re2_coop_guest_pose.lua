@@ -99,6 +99,7 @@ local function read_marker()
         observer_run_id = data.pose.observer_run_id,
         observer_sequence = data.pose.observer_sequence,
         motion = motion,
+        body_model = data.pose.body_model,
         rotation = {x = x, y = y, z = z, w = w},
         origin = Vector3f.new(position[1], position[2], position[3]),
         tip = Vector3f.new(position[1] + axis_length * dx, position[2] + axis_length * dy,
@@ -224,7 +225,8 @@ local function validate_test_pose(pose)
         end
         local a, b = pose.rotation, accepted_pose.rotation
         same_pose = same_vector(pose.origin, accepted_pose.origin) and same_vector(a, b) and a.w == b.w
-        if pose.sequence == accepted_pose.sequence and (not same_pose or not same_motion(pose.motion, accepted_pose.motion)) then
+        if pose.sequence == accepted_pose.sequence and (not same_pose or pose.body_model ~= accepted_pose.body_model
+            or not same_motion(pose.motion, accepted_pose.motion)) then
             return nil, "remote pose changed at the same sequence"
         end
     end

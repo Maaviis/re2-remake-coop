@@ -41,6 +41,13 @@ local function new_observer()
         if fixture.motion then return motion_component end
     end}
     local manager = {call = function(_, method)
+        if method == "get_CurrentPlayerCondition" then
+            local function obj(values) return {call=function(_, k) return values[k] end} end
+            local base="natives/stm/SectionRoot/Character/Player/pl1000/pl1010/pl1010"
+            local mesh=obj({getMesh=obj({get_ResourcePath=base..".mesh.2109108288"}),
+                            get_Material=obj({get_ResourcePath=base..".mdf2.21"})})
+            return obj({get_CostumeChanger=obj({get_Body=mesh})})
+        end
         assert(method == "get_CurrentPlayer")
         if fixture.loaded then return player end
     end}
@@ -175,6 +182,7 @@ local cases = {
         assert(#delayed.written == 1, "scene replaced before initial published area")
         sample(fixture)
         assert(fixture.written[2].campaign_attempt_id == attempt, "stationary pose did not enter the campaign")
+        assert(fixture.written[2].body_model=='pl1010', 'observed body must use matching native mesh and material')
         assert(fixture.written[2].campaign_area.map == 112 and fixture.written[2].campaign_local_context.scene == "20")
         assert(fixture.written[2].motion.bank == 1000 and fixture.written[2].motion.frame == 6
             and fixture.written[2].motion.end_frame == 48)

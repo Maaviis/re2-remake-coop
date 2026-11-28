@@ -206,6 +206,18 @@ local function fixture(scenario, preview)
     return f
 end
 
+do
+    local f=fixture(0,false)
+    f.pose.body_model='pl0010'
+    f.update('G')
+    assert(f.paths[1]:find('/pl0010/pl0010.mesh', 1, true))
+    f.update('G')
+    assert(#f.paths==6, 'unchanged peer outfit rebuilt the character')
+    f.pose.body_model='pl1001'
+    f.update('G')
+    assert(f.paths[7]:find('/pl0001/pl0001.mesh', 1, true), 'foreign character asset was bound')
+end
+
 for scenario=0,3 do
     local f=fixture(scenario)
     assert(not f.update('H') and not f.drawn)

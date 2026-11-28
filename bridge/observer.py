@@ -22,6 +22,10 @@ class StaleObservation(ValueError):
     """The observer file predates the current observation window."""
 
 
+def valid_body_model(value):
+    return isinstance(value, str) and re.fullmatch(r"pl[01]0[0-9]{2}", value) is not None
+
+
 def valid_motion(motion):
     if not isinstance(motion, dict) or set(motion) != {"bank", "id", "name", "frame", "end_frame"}:
         return False
@@ -82,6 +86,8 @@ def read_sample(path, *, require_fresh=False):
     if "campaign_area" in sample and ("campaign_attempt_id" not in sample
                                       or not valid_campaign_area(sample["campaign_area"])):
         raise ValueError("invalid campaign area in observer sample")
+    if "body_model" in sample and ("campaign_area" not in sample or not valid_body_model(sample["body_model"])):
+        raise ValueError("invalid observed body model")
     if sample.get("available") is False:
         if sample.get("position") is not None or sample.get("rotation") is not None:
             raise ValueError("unavailable observer sample contains a pose")
@@ -113,6 +119,8 @@ def player_proposal(player_id, sample):
         proposal["value"]["motion"] = sample["motion"]
     if "campaign_attempt_id" in sample:
         proposal["value"]["campaign_attempt_id"] = sample["campaign_attempt_id"]
+    if "body_model" in sample and "campaign_area" in sample:
+        proposal["value"]["body_model"] = sample["body_model"]
     if "campaign_area" in sample:
         proposal["value"]["campaign_area"] = sample["campaign_area"]
     return proposal

@@ -292,19 +292,19 @@ function M.new(preview, clock)
         bind_mesh(part, model)
     end
 
-    local function build(player, assets, pose)
+    local function build(player, assets, body, pose)
         local source = player:call("getComponent(System.Type)", motion_type)
         local banks = source and copy_banks(source)
         if not banks then return false end
         local name = preview and "RE2CoopSoloPreview" or "RE2CoopCampaignAvatar"
         local object = assert(create:call(nil, name), "could not create avatar")
         assert(object:get_address() ~= player:get_address(), "avatar aliases the local player")
-        state = {object=object, assets=assets, banks=banks, parts={},
+        state = {object=object, assets=assets, body=body, banks=banks, parts={},
             deadline=os.time()+startup_window}
         state.transform = assert(object:call("get_Transform"))
         visible(false)
         assert(place(state.transform, pose), "initial avatar pose readback failed")
-        bind_mesh(state, assets.body)
+        bind_mesh(state, body)
         state.motion = assert(object:call("createComponent(System.Type)", motion_type))
         assert(state.motion:get_address() ~= source:get_address(), "avatar motion aliases the local player")
         configure_banks(state.motion, banks)
@@ -422,11 +422,15 @@ function M.new(preview, clock)
         if viewer_role == 'H' then scenario = other_character[scenario] end
         local assets = character_assets[scenario]
         if not assets or not M.valid_motion(selected) then self:clear(); return false, 'motion_or_scenario_missing' end
-        if state and state.assets ~= assets then self:clear() end
+        -- Only adopt an observed body belonging to the character this role portrays.
+        local body = assets.body
+        if type(pose.body_model)=='string' and pose.body_model:match('^pl[01]0%d%d$')
+            and pose.body_model:sub(1,4)==assets.folder:sub(1,4) then body=pose.body_model end
+        if state and (state.assets ~= assets or state.body ~= body) then self:clear() end
         local now = os.time()
         if retry_at and now < retry_at then return false, retry_reason end
         if not state then
-            if not build(player, assets, pose) then
+            if not build(player, assets, body, pose) then
                 retry_at, retry_reason = now + 1, 'motion_banks_unavailable'
                 return false, retry_reason
             end
