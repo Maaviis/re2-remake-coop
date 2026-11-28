@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "evidence_level": "E3",
+  "date": "2026-11-27",
+  "source_commit": "873368c4b5c875bd4d48e3adb6417225d1eed0d2",
+  "game_build": 11636119,
+  "tdb": 70,
+  "reframework_commit": "d1461375",
+  "scope": "Real normal Steam start and productive backend private-lobby/protection preparation, without menu input",
+  "steam_start_command": "steam.exe -applaunch 883710",
+  "game_parent_name": "steam.exe",
+  "game_executable_matches_installation": true,
+  "automatic_bridge_spawned_by_game": true,
+  "receipts_match_steam_started_game": true,
+  "original_backup_files_locked": 11,
+  "initial_isolated_scenario_files": 0,
+  "existing_control_actions": [
+    "create",
+    "prepare-new-campaign"
+  ],
+  "private_lobby_owned": true,
+  "connected_peer": false,
+  "steam_invitation_sent": false,
+  "native_guard": {
+    "active": true,
+    "reason": "ok",
+    "guarded_methods": 10,
+    "runtime_locked_files": 1,
+    "build_id": 11636119
+  },
+  "lua_guard": {
+    "active": true,
+    "hooks": 26,
+    "protection_active": true,
+    "in_title": false,
+    "title_open": false,
+    "main_menu_busy": false,
+    "has_player": false
+  },
+  "audio": {
+    "volume_percent": 1,
+    "verified_sessions": 12,
+    "readback_verified": true,
+    "guard_exit": 0
+  },
+  "recovery": {
+    "associated_steam_game_closed": true,
+    "original_configs_identity_and_bytes_restored": true,
+    "original_backup_unchanged": true,
+    "original_profile_restored": true,
+    "cache_restored": true
+  },
+  "delayed_cache_recovery_follow_up": {
+    "steam_changed_local_cache_after_initial_recovery": true,
+    "original_cache_backup_sha256_verified": true,
+    "original_cache_file_identity_preserved": true,
+    "original_save_and_config_snapshots_unchanged": true,
+    "local_cache_write_attempts": 1,
+    "stable_verification_seconds": 6,
+    "final_deployment_baseline_verified": true,
+    "cloud_write_performed": false
+  },
+  "limits": [
+    "Native protection is deliberately opt-in after campaign preparation, not at idle single-player startup.",
+    "Controls used the existing local command API; no menu click or visual layout acceptance is claimed.",
+    "Campaign mount completion, new-game entry, native checkpoint save/load and paired release were not acceptance targets of this short observation.",
+    "The local profile/audio supervisor is test protection; Steam launches the normal installed game and its plugin starts the packaged bridge.",
+    "Two PCs/accounts and the personal ammunition roundtrip remain outstanding."
+  ]
+}

@@ -1,5 +1,30 @@
 # Natives Koop-Speichern und Fortsetzen
 
+## Normaler Steam-Start: geschützte Lobby beobachtet (E3)
+
+Der historische Paketbuild `873368c` ist inzwischen auch im regulären
+Steam-Spielordner gestartet worden: `steam.exe -applaunch 883710` erzeugt
+den Spielprozess, dessen Plugin die verpackte Bridge mit `--role auto`
+startet. Die bestehenden lokalen Steuerbefehle `create` und
+`prepare-new-campaign` ergeben eine private leere Host-Lobby und passende
+Belege desselben Prozesses: zehn native Speichermethoden, eine gesperrte
+Profildatei und alle 26 Lua-Hooks. Elf Originaldateien blieben separat
+gesichert und gesperrt. Zwölf Audiositzungen sind auf 1 % zurückgelesen.
+
+Der Guard wird beim normalen Einzelspielerstart absichtlich erst nach
+der Kampagnenvorbereitung aktiviert. Ein Schutzbeleg ist vor diesem
+Schritt keine Voraussetzung des Starttests. Menüklicks, Bildprüfung,
+fertige Kampagnenbindung, Weltstart, Speichern und gemeinsame Freigabe
+waren keine Abnahmeziele dieses kurzen Laufs.
+
+Nach dem Beenden sind Profil und Konfiguration einschließlich Identität
+und Inhalt zurückgesichert. Eine verzögerte lokale Steam-Cache-Änderung
+wurde aus der SHA-256-geprüften Originalsicherung in derselben Datei
+zurückgesetzt und sechs Sekunden stabil nachgeprüft. Kein Cloud-Schreibzugriff.
+Dieser Nachweis gehört ausdrücklich zu `873368c`; die später installierte
+Fassung `853cd3e` und andere Pakete benötigen eigene Abnahmen.
+[Bereinigter Steam-/Lobby-/Rücksicherungsbeleg](../../validation/normal-steam-protected-lobby-2026-11-27.json).
+
 ## Stand nach der Integration am 27. November 2026
 
 Sasha (@bySenom) hat #173 mit Kopf `ef86a91` übernommen. Der Folgecommit
