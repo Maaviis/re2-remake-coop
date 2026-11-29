@@ -30,6 +30,7 @@ LOBBY_FILES = (
     'reframework/autorun/re2_coop/scene_replay.lua',
     'reframework/autorun/re2_coop/campaign_avatar.lua',
     'reframework/autorun/re2_coop/motion_identity.lua',
+    'reframework/autorun/re2_coop/owned_character_controller.lua',
     'reframework/autorun/re2_coop/held_equipment.lua',
     'reframework/autorun/re2_coop/campaign_pose_scope.lua',
     'reframework/autorun/re2_coop/sample_clock.lua',

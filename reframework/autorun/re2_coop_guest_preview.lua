@@ -6,6 +6,8 @@ local renderer = require('re2_coop.campaign_avatar')
 local motion_identity = require('re2_coop.motion_identity')
 local motion_type
 local avatar, context, status, hide_at
+local collision, collision_enabled, collision_attempted, collision_text, collision_reason
+local collision_retired
 local clearing = false
 local updates = 0
 local key_down
@@ -21,6 +23,22 @@ local function show(reason)
     end
 end
 
+local function clear_collision()
+    if collision_enabled then
+        collision_retired=true
+        collision_text='Native Kapsel: Probe beendet, erneut F5 drücken'
+        collision_reason=nil
+    end
+    if collision then
+        local ok,cleaned=pcall(collision.clear,collision)
+        if not ok or not cleaned then
+            log.info('RE2_COOP_NATIVE_COLLISION owned root cleanup required')
+        else
+            collision=nil
+        end
+    end
+end
+
 local function clear()
     if avatar then
         clearing = true
@@ -28,6 +46,8 @@ local function clear()
     end
     clearing = false
     avatar, context = nil, nil
+    collision,collision_enabled,collision_attempted,collision_text,collision_reason=nil,nil,nil,nil,nil
+    collision_retired=nil
 end
 
 local function stop(reason)
@@ -60,8 +80,64 @@ local function read_pose(player, area)
         rotation={x=x,y=y,z=z,w=w},campaign_area=area,motion=clip,observer_sequence=updates}
 end
 
+local function collision_requested()
+    if not fs or not json then return false end
+    local ok,contents=pcall(fs.read,'re2_coop_native_collision_preview.json')
+    if not ok or type(contents)~='string' or #contents>512 then return false end
+    local decoded,value=pcall(json.load_string,contents)
+    if not decoded or type(value)~='table' or value.schema~=1 or value.enabled~=true then return false end
+    for key in pairs(value) do if key~='schema' and key~='enabled' then return false end end
+    return true
+end
+
+local function collision_scope()
+    if not avatar or not context or not test_peer.active() then return end
+    local manager=sdk.get_managed_singleton(sdk.game_namespace('PlayerManager'))
+    local player=manager and manager:call('get_CurrentPlayer')
+    local scene=campaign.scene_address()
+    if not player or player:get_address()~=context.player or scene~=context.scene
+        or not campaign.same_area(campaign.read_area(),context.area) then return end
+    return avatar:preview_root(),player,scene
+end
+
+local function update_collision(player,visible)
+    if not collision_enabled then return end
+    if not visible then
+        if collision then error('owned_physics_preview_not_visible') end
+        return
+    end
+    if not collision and not collision_attempted then
+        collision_attempted=true
+        local loaded,module=pcall(require,'re2_coop.owned_character_controller')
+        local reason='owned_physics_unavailable'
+        if loaded then collision,reason=module.attach(avatar:preview_root(),player,collision_scope) end
+        if reason=='owned_physics_root_cleanup_required' then error(reason) end
+        collision_text=collision and 'Native Kapsel: angelegt, Kollision noch unbestätigt' or reason
+        log.info('RE2_COOP_NATIVE_COLLISION '..(collision and 'created' or reason or 'unavailable'))
+    end
+    if collision then
+        local sample,reason=collision:sample()
+        if reason=='owned_physics_root_cleanup_required' then error(reason) end
+        if sample then
+            collision_text=('Native Kapsel · Frame %d · Wand %d · Boden %d · unbestätigt'):format(
+                sample.frame,sample.wall_contacts,sample.ground_contacts)
+            reason='observed'
+        elseif reason=='owned_physics_frame_changed' then
+            collision_text='Native Kapsel: Messung im Übergang'
+        else
+            collision=nil
+            collision_text=reason or 'owned_physics_observation_lost'
+        end
+        if reason~=collision_reason then
+            collision_reason=reason
+            log.info('RE2_COOP_NATIVE_COLLISION '..(reason or 'unknown'))
+        end
+    end
+end
+
 local function update(toggle)
     if clearing or (avatar and toggle) then stop(nil); return end
+    if collision_retired then stop(nil); return end
     if not test_peer.active() then stop(nil); return end
     if not test_peer.preview_ready() then stop('waiting_player'); return end
     local area = campaign.read_area()
@@ -82,11 +158,13 @@ local function update(toggle)
     if not avatar then
         hide_at = nil
         show('creating_renderer')
-        avatar = assert(renderer.new(true),'renderer_unavailable')
+        avatar = assert(renderer.new(true,nil,clear_collision),'renderer_unavailable')
         context = {player=address,scene=scene,area=area}
+        collision_enabled=collision_requested()
         show('starting_avatar_update')
     end
     local visible, reason = avatar:update(player,pose,'H')
+    update_collision(player,visible)
     show(visible and 'visible' or reason or 'renderer_pending')
 end
 
@@ -97,7 +175,7 @@ re.on_pre_application_entry('UpdateBehavior',function()
     key_down = down
     if not toggle and not avatar then return end
     local ok, err
-    if not toggle and updates % 6 ~= 0 then
+    if not toggle and not clearing and not collision_retired and updates % 6 ~= 0 then
         ok, err = pcall(avatar.advance,avatar)
     else
         ok, err = pcall(update,toggle)
@@ -111,5 +189,6 @@ end)
 re.on_frame(function()
     if hide_at and os.time() >= hide_at then show(nil); hide_at=nil end
     if status then draw.text('Simulierter Gast · ' .. (labels[status] or 'Details im REFramework-Log'),20,140,0xFFFFFFFF) end
+    if collision_text then draw.text(collision_text,20,160,0xFFFFFFFF) end
 end)
 re.on_script_reset(function() clear(); show(nil) end)

@@ -239,6 +239,7 @@ local function fixture(scenario, preview)
                         if argument==object then f.destroyed=f.destroyed+1; return end
                         for _,part in ipairs(f.parts) do
                             if argument==part.object then
+                                if f.fail_part_destroy then error('child teardown failed') end
                                 assert(part.alive)
                                 part.alive=false
                                 f.removed_parts=f.removed_parts+1
@@ -304,7 +305,8 @@ local function fixture(scenario, preview)
         Quaternion={new=function(w,x,y,z) return {x=x,y=y,z=z,w=w} end},
     }, {__index=_G})
     local module = assert(loadfile(script, 't', env))()
-    f.instance, f.module = module.new(preview,function() return f.clock end), module
+    f.instance, f.module = module.new(preview,function() return f.clock end,
+        preview and function() if f.before_clear then f.before_clear() end end or nil), module
     f.pose={motion={bank=1000,id=160,name=exact,frame=25,end_frame=50}, campaign_area={scenario=scenario},
         observer_sequence=1, origin={x=1,y=2,z=3}, rotation={x=0,y=0,z=0,w=1}}
     function f.update(viewer_role)
@@ -1194,5 +1196,44 @@ do
     end
     f.update(); f.update()
     assert(f.update() and f.drawn and called and owned, 'inspection must not interrupt the renderer')
+end
+do
+    local campaign=fixture(0)
+    campaign.update()
+    assert(type(campaign.instance.preview_root)=='function' and campaign.instance:preview_root()==nil,
+        'campaign renderer exposed a root for the explicit physics preview')
+    local preview=fixture(0,true)
+    preview.update()
+    assert(preview.instance:preview_root():get_address()==30,'preview root was not the freshly created avatar')
+    local cleared=false
+    preview.before_clear=function() assert(preview.destroyed==0);cleared=true end
+    preview.instance:clear()
+    assert(cleared,'preview destroyed its root without notifying the native controller owner')
+    assert(preview.instance:preview_root()==nil,'retired preview root survived cleanup')
+end
+do
+    local f=fixture(0,true)
+    f.update();f.update();assert(f.update() and #f.parts>0)
+    f.pose.observer_run_id='cleanup-run';f.pose.observer_sequence=2;f.pose.origin.x=3;f.clock=1.1;f.update()
+    f.fail_part_destroy=true
+    local ok=pcall(f.instance.clear,f.instance)
+    assert(not ok and f.destroyed==1,'failed child cleanup prevented the owned root fallback')
+    assert(not f.instance:preview_root(),'queued root destruction still exposed a usable preview')
+    local writes=f.position_writes;f.clock=1.15;f.instance:advance()
+    assert(f.position_writes==writes,'teardown retry moved a root already pending native destruction')
+    f.fail_part_destroy=false
+    f.instance:clear()
+    assert(f.destroyed==1 and f.removed_parts==#f.parts,'retry repeated native root destruction')
+end
+do
+    local f=fixture(0,true)
+    f.pose.observer_run_id='preview-run'
+    f.update();f.update();assert(f.update())
+    f.clock=1.1;f.pose.origin.x=3;f.pose.observer_sequence=2;assert(f.update())
+    local cleared=false
+    f.before_clear=function() assert(f.destroyed==0);cleared=true end
+    f.clock=1.15;f.ignore_position=true
+    assert(f.instance:advance()==false and cleared and f.destroyed==1,
+        'internal advance failure bypassed native controller cleanup')
 end
 print('Campaign avatar: stock models, owned bank copy, native clip readback, phase and motion fallback passed')

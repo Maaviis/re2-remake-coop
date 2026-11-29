@@ -336,7 +336,8 @@ local function verified_bank_types(state, selected)
     return compatible, compatible_name, compatible_end
 end
 
-function M.new(preview, clock)
+function M.new(preview, clock, before_preview_clear)
+    assert(before_preview_clear==nil or (preview==true and type(before_preview_clear)=='function'))
     if sdk.get_tdb_version() ~= 70 then return nil end
     local definition = assert(sdk.find_type_definition("via.GameObject"))
     local create = assert(definition:get_method("create(System.String)"))
@@ -367,19 +368,36 @@ function M.new(preview, clock)
     end
 
     function self:clear()
+        local failure
+        local function cleanup(action)
+            local ok,reason=pcall(action)
+            if not ok then failure=failure or reason end
+        end
         if state then
-            if state.held then state.held:clear() end
+            state.showing=false
+            -- Internal rejection/advance paths also own the root teardown.
+            -- The preview capsule must be disabled before any root is destroyed.
+            if before_preview_clear then cleanup(before_preview_clear) end
+            if state.held then cleanup(function() state.held:clear() end) end
             for _, part in ipairs(state.parts) do
-                if sdk.is_managed_object(part.object) then
+                if not part.destroy_requested and sdk.is_managed_object(part.object) then
                     pcall(draw_object, part.object, false)
-                    destroy:call(nil, part.object)
+                    cleanup(function()
+                        destroy:call(nil, part.object)
+                        part.destroy_requested=true
+                    end)
                 end
             end
-            if sdk.is_managed_object(state.object) then
+            if not state.destroy_requested and sdk.is_managed_object(state.object) then
                 pcall(draw_object, state.object, false)
-                destroy:call(nil, state.object)
+                cleanup(function()
+                    destroy:call(nil, state.object)
+                    state.destroy_requested=true
+                end)
             end
         end
+        -- Retain state for retry on failure, but always attempt the owned root.
+        if failure then error(failure) end
         state, retry_at, retry_reason = nil, nil, nil
         rejected_body, rejected_run = nil, nil
     end
@@ -696,7 +714,7 @@ function M.new(preview, clock)
     end
 
     function self:advance(at)
-        if not (state and state.showing and state.track) then return end
+        if not (state and state.showing and not state.destroy_requested and state.track) then return end
         if not state.track.from and not state.track.target.head then return end
         local moving = state.track.from ~= nil
         local rendered = render_pose(state.track, at or clock())
@@ -876,6 +894,12 @@ function M.new(preview, clock)
         return placed, placed and 'visible' or 'transform_readback_failed'
     end
 
+    -- Only the explicit local preview can attach an experimental native capsule.
+    -- Campaign renderers never expose their root through this interface.
+    function self:preview_root()
+        if preview==true and state and not state.destroy_requested
+            and sdk.is_managed_object(state.object) then return state.object end
+    end
     return self
 end
 

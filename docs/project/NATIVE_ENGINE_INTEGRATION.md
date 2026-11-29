@@ -606,3 +606,37 @@ durch einen fremden Spielzustand oder fehlende Gastdateien erklärt. Der
 enthält EXE-Hash, relevante native RVAs und die Evidenzgrenzen. Fix E2;
 Sichtbarkeit des neuen Pakets in RE2 und auf zwei PCs bleibt offen. Der Agent
 hat RE2 weder gestartet noch bedient oder laufende Moddateien ersetzt.
+
+## Eigene native Kapsel ohne Survivor-Registrierung
+
+Der nächste unabhängige Controllerbaustein ist implementiert: Ein eigener
+`via.physics.CharacterController` kann an das frisch erzeugte Objekt der
+expliziten Solo-Vorschau angehängt werden. Die Factory stellt ihren eigenen
+Root nur im Previewmodus bereit. Der normale Kampagnenrenderer liefert
+über diese Schnittstelle keinen Root. Aktivierung erfordert zusätzlich
+eine lokale strikte Opt-in-Datei und die bestehende F5-/Solo-Freigabe.
+Das neue Paket enthält keine solche Konfigurationsdatei.
+
+Der Adapter liest Geometrie und Kollisionsfilter des nativen Originalplayers,
+erzeugt eigene Instanzen und prüft 40 tatsächliche TDB70-Signaturen vor
+Allokation. Quelle und eigener Besitzer müssen während Einrichtung,
+Beobachtung und Abbau eindeutig getrennt bleiben. Unsichere Teilanlagen
+fordern ausschließlich die Zerstörung des eigenen Vorschauroots an.
+Der unabhängige Review fand eine zunächst fälschlich bestätigte Bereinigung
+bei verlorener Komponentenidentität. Die rote Regression und Gegenproben
+zu unbekannter Gültigkeit, Exceptions und spätem Szenenwechsel sichern
+diesen Rückweg jetzt ab.
+
+Das liefert E1/E2 für eine eigene native Komponente und ihren Lifecycle.
+Es bestätigt keine aktive Kampagnenkollision oder vollständige Partner-
+Steuerung. Native Kontakte und fortgeschrittene Physicsframes werden getrennt
+vom tatsächlichen Stoppen vor einer Wand ausgewiesen. Der bestehende
+Preview-Transformpfad bleibt erhalten; ein unabhängiger nativer
+Bewegungsmotor ist noch nicht belegt. Die normale Koop-Partnermotion und
+ihre Freigaben wurden durch diesen Opt-in-Baustein nicht umgeschaltet.
+
+[Probevertrag und konkreter E3-Test](../testing/NATIVE_COLLISION_PREVIEW.md).
+Implementierung und native ABI-Prüfung: `gpt-6.2-astra/high`.
+Unabhängige Fehlergegenproben: `gpt-6.2-sol/high`. Vorschauintegration und
+späte Scope-Prüfung: Koordinator. Kein Spiel wurde durch einen Agenten
+gestartet und keine neue physische Instanz im laufenden Spiel angelegt.

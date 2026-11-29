@@ -35,6 +35,11 @@ env = setmetatable({
         end},
     draw={text=function(s) f.text[#f.text+1]=s end},
     log={info=function(s) f.logs[#f.logs+1]=s end},
+    fs={read=function(path)
+        assert(path=='re2_coop_native_collision_preview.json')
+        return f.physics_config and 'config' or nil
+    end},
+    json={load_string=function() return f.physics_config end},
     require=function(name)
         if name=='re2_coop.motion_identity' then
             return assert(loadfile('reframework/autorun/re2_coop/motion_identity.lua','t',env))()
@@ -46,11 +51,44 @@ env = setmetatable({
                 read_area=function() return not f.loading and f.area or nil end,
                 same_area=function(a,b) return a and b and a.scenario==b.scenario and a.map==b.map and a.area==b.area end}
         end
+        if name=='re2_coop.owned_character_controller' then
+            return {attach=function(root,p,current)
+                f.physics_attaches=(f.physics_attaches or 0)+1
+                assert(root==f.root and root~=player and p==player)
+                local actual,source,scene=current()
+                assert(actual==root and source==player and scene==f.scene)
+                if f.physics_partial_create then return nil,'owned_physics_root_cleanup_required' end
+                f.physics_alive=true
+                return {clear=function()
+                    f.physics_clears=(f.physics_clears or 0)+1
+                    f.cleanup_order=f.cleanup_order or {};f.cleanup_order[#f.cleanup_order+1]='physics'
+                    if f.physics_fail_clear then return false end
+                    f.physics_alive=false;return true
+                end,sample=function()
+                    f.physics_samples=(f.physics_samples or 0)+1
+                    return {frame=f.physics_samples,advanced=true,wall_contacts=1,ground_contacts=0,ceiling_contacts=0}
+                end}
+            end}
+        end
         assert(name=='re2_coop.campaign_avatar')
-        return {valid_motion=function(m) return m and m.name=='observed_idle' end,new=function()
+        return {valid_motion=function(m) return m and m.name=='observed_idle' end,new=function(preview,clock,before_clear)
+            assert(preview==true and type(before_clear)=='function')
+            f.root={get_address=function() return 30 end}
             return {update=function(_,p,sample) assert(p==player); f.samples[#f.samples+1]=sample; return true,'visible' end,
-                advance=function() f.advances=f.advances+1 end,
-                clear=function() if f.fail_clear then error('native renderer busy') end; f.clears=f.clears+1 end}
+                preview_root=function() return f.root end,
+                advance=function()
+                    f.advances=f.advances+1
+                    if f.internal_clear then
+                        before_clear();f.root=nil;f.physics_alive=false;return false
+                    end
+                end,
+                clear=function()
+                    if f.fail_clear then error('native renderer busy') end
+                    before_clear()
+                    assert(not f.physics_alive or f.physics_fail_clear,'destroyed preview before native capsule cleanup')
+                    f.cleanup_order=f.cleanup_order or {};f.cleanup_order[#f.cleanup_order+1]='root'
+                    f.root=nil;f.physics_alive=false;f.clears=f.clears+1
+                end}
         end}
     end}, {__index=_G})
 local script=loadfile('reframework/autorun/re2_coop_guest_preview.lua','t',env)
@@ -109,4 +147,31 @@ f.fail_clear=true; press(); after=#f.samples; f.fail_clear=false
 tick(); assert(#f.samples==after and f.clears==before+1,'failed teardown resumed the disabled renderer')
 press(); before=f.clears
 f.reset(); assert(f.clears==before+1,'preview survived script reset')
+assert(not f.physics_attaches,'ordinary solo preview activated native physics without explicit opt-in')
+f.physics_config={schema=1,enabled=true,foreign=true}
+press();assert(not f.physics_attaches,'unknown configuration keys enabled native physics');press()
+f.physics_config={schema=1,enabled=true}
+press()
+assert(f.physics_attaches==1 and f.physics_samples>0,'explicit opt-in did not attach the native preview controller')
+local physical_clears=f.physics_clears or 0
+press()
+assert(f.physics_clears==physical_clears+1 and not f.physics_alive)
+assert(f.cleanup_order[#f.cleanup_order-1]=='physics' and f.cleanup_order[#f.cleanup_order]=='root',
+    'native capsule was not cleared before preview root destruction')
+press();before=f.clears
+f.physics_fail_clear=true;press()
+assert(f.clears==before+1 and not f.root,'uncertain component cleanup did not destroy the owned preview root')
+f.physics_fail_clear=false
+f.physics_partial_create=true;before=f.clears;press()
+assert(f.clears==before+1 and not f.root,'partial native component creation retained the preview root')
+f.physics_partial_create=false
+local tries=f.physics_attaches
+tick();tick()
+assert(f.physics_attaches==tries,'failed physics test rearmed itself without a new F5 request')
+press();assert(f.physics_alive)
+tries=f.physics_attaches;physical_clears=f.physics_clears
+f.internal_clear=true;tick();f.internal_clear=false
+assert(f.physics_clears==physical_clears+1 and not f.physics_alive,
+    'renderer internal advance cleanup bypassed the native capsule')
+tick();tick();assert(f.physics_attaches==tries,'internal cleanup automatically rearmed native physics')
 print('ok - local preview follows the observed player, remains visibly simulated and clears on scope or scene loss')
