@@ -68,6 +68,21 @@ methods('via.motion.MotionFsm2Layer',{get_LocalBankType='System.UInt32',get_Targ
     get_OverwriteLocalBankType='System.Int32'}) -- deliberately wrong return type
 local actor_condition=rope..'survivor.actor.ActorCondition'
 local timeline_controller=rope..'timeline.SurvivorActorController'
+local actor_manager=rope..'gamemastering.ActorManager'
+local save_type=actor_manager..'.GameSaveData'
+local context_type=rope..'ActorDefine.ActorContextData'
+local role_type=rope..'SurvivorDefine.RoleType'
+local survivor_type=rope..'SurvivorDefine.SurvivorType'
+local contexts='System.Collections.Generic.List`1<'..context_type..'>'
+local slot_method='getSurvivor('..role_type..', '..survivor_type..')'
+local slot_reader, context_field_reads, invalid_slot_signature
+local fields={
+    [actor_manager]={ActiveActorList=contexts,StashActorList=contexts,ActorGameSaveData=save_type},
+    [save_type]={ActorContextList=contexts},
+    [context_type]={SurvivorType=survivor_type,EventMode='System.Boolean',
+        EventID=rope..'timeline.TimelineDefine.EventID',MapID=rope..'gamemastering.Map.ID'},
+}
+methods(contexts,{get_Count='System.Int32',['get_Item(System.Int32)']=context_type})
 local bases={[actor_condition]=condition_type,[player_condition]=condition_type,[condition_type]='via.Component',
     [rope..'survivor.npc.NpcCondition']=condition_type,[timeline_controller]='via.Component',
     [fsm_type]='via.behaviortree.BehaviorTree',['via.behaviortree.BehaviorTree']='via.Component'}
@@ -79,11 +94,35 @@ local function metadata(owner)
             name=bases[name]
         end
         return false
+    end,get_fields=function()
+        assert(owner==survivor_type)
+        local result={}
+        for name,value in pairs({Invalid=-1,PL0000=0,PL8600=42}) do
+            result[#result+1]={get_name=function() return name end,is_static=function() return true end,
+                get_type=function() return metadata(survivor_type) end,get_data=function(_,obj) assert(obj==nil); return value end}
+        end
+        return result
     end,get_field=function(_,key)
+        if owner==role_type and key=='ACTOR' then
+            return {is_static=function() return true end,get_type=function() return metadata(role_type) end,
+                get_data=function(_,obj) assert(obj==nil); return 3 end}
+        end
+        if fields[owner] and fields[owner][key] then
+            return {is_static=function() return false end,get_type=function() return metadata(fields[owner][key]) end,
+                get_data=function(_,obj)
+                    if owner==context_type then context_field_reads=context_field_reads+1 end
+                    return obj[key]
+                end}
+        end
         assert(owner==actor_condition and key=='ActorController')
         return {is_static=function() return false end,get_type=function() return metadata(timeline_controller) end,
             get_data=function(_,obj) return obj.timeline end}
     end,get_method=function(_,key)
+        if owner==manager_type and key==slot_method then
+            return {get_return_type=function() return metadata(invalid_slot_signature and actor_condition or condition_type) end,is_static=function() return true end,
+                get_param_types=function() return {metadata(role_type),metadata(survivor_type)} end,
+                call=function(_,receiver,role,id) assert(receiver==nil and role==3); return slot_reader(id) end}
+        end
         local returns=(signatures[owner] or {})[key]
         if not returns then return nil end
         local function td(name) return {get_full_name=function() return name end} end
@@ -115,7 +154,7 @@ story.get_type_definition=function() return metadata(actor_condition) end
 story.timeline=getter({get_GameObject=function() return extra end})
 extra=identified(106,{['getComponent(System.Type)']=function(t) assert(t==condition_type); return story end})
 local count, info_reads, registry_reads=3,0,0
-local active=getter({get_Instantiated=true,get_GameObject=extra,get_RoleType=2,get_SurvivorType=42})
+local active=getter({get_Instantiated=true,get_GameObject=extra,get_RoleType=3,get_SurvivorType=42})
 local dormant=getter({get_Instantiated=false})
 local list=getter({get_Count=function() return count end,['get_Item(System.Int32)']=function(i)
     info_reads=info_reads+1; return i==1 and active or dormant
@@ -166,7 +205,7 @@ assert(writes==2 and output.partner.present==false and output.preview.present==t
 assert(camera_reads==1 and receipt_reads==1, 'shared optional probes ran more than once per second')
 local inventory=assert(output.survivors,'native survivor inventory missing')
 assert(inventory.player_matches_renderer and inventory.player.pad_kind==3 and inventory.player.vital==0)
-assert(#inventory.instances==1 and inventory.instances[1].survivor_type==42 and inventory.instances[1].role==2)
+assert(#inventory.instances==1 and inventory.instances[1].survivor_type==42 and inventory.instances[1].role==3)
 assert(inventory.instances[1].vital==2 and inventory.instances[1].current_player==false)
 assert(inventory.instances[1].timeline_controller_owned,'native Actor condition needs its own timeline controller checked')
 assert(inventory.instances[1].fsm_tree0_node_hash==9124249 and inventory.instances[1].fsm_tree_count==2)
@@ -207,5 +246,94 @@ now=28; renderer.on_inspector_sample(false,player,player)
 assert(pad_calls==before and output.survivors.player.pad_kind==nil and output.survivors.player.pad_kind_read_error,
     'a mutated canonical condition of Actor type must never receive a PlayerCondition pad getter')
 assert(output.survivors.player.vital==0 and output.survivors.instance_count==1)
+typed(own,player_condition)
+wrong_owner=false
+count=3
+local saved_actor=identified(108,{get_GameObject=function() return player end,get_SurvivorType=42})
+typed(saved_actor,actor_condition)
+saved_actor.timeline=story.timeline
+signatures[condition_type].get_SurvivorType=survivor_type
+local context={SurvivorType=42,EventMode=false,EventID=9,MapID=12}
+typed(context,context_type)
+local context_count=1
+local natural=getter({get_Count=function() return context_count end,['get_Item(System.Int32)']=function(i)
+    assert(i>=0 and i<8); return context
+end})
+local empty=getter({get_Count=0})
+typed(natural,contexts); typed(empty,contexts)
+local save={ActorContextList=empty}
+typed(save,save_type)
+managers[actor_manager]={ActiveActorList=natural,StashActorList=empty,ActorGameSaveData=save}
+typed(managers[actor_manager],actor_manager)
+slot_reader=function(id) assert(id==42); return saved_actor end
+context_field_reads=0
+now=29; renderer.on_inspector_sample(false,player,player)
+inventory=output.survivors
+local slot=assert(inventory.actor_slots and inventory.actor_slots[1],'native Actor slot missing')
+assert(slot.survivor_type==42 and slot.present and slot.current_player and slot.timeline_controller_owned==false)
+assert(inventory.instances[1].registered_actor_matches_object==false, 'same SurvivorType can refer to a different object')
+assert(inventory.instances[1].registered_actor_matches_condition==false)
+assert(inventory.actor_contexts.active.entries[1].event_mode==false and inventory.actor_contexts.active.entries[1].event_id==9)
+assert(inventory.actor_contexts.active.entries[1].map==12 and inventory.actor_contexts.saved.count==0)
+assert(inventory.actor_contexts.active.complete and inventory.actor_contexts.stash.complete)
+context_count=10
+now=30; renderer.on_inspector_sample(false,player,player)
+assert(output.survivors.actor_contexts.active.truncated and not output.survivors.actor_contexts.active.complete)
+assert(#output.survivors.actor_contexts.active.entries==8)
+typed(context,'via.GameObject')
+local field_reads=context_field_reads
+local attempts=0
+slot_reader=function()
+    attempts=attempts+1
+    if attempts==2 then error('slot changed while reading') end
+    return nil
+end
+now=31; renderer.on_inspector_sample(false,player,player)
+assert(context_field_reads==field_reads and not output.survivors.actor_contexts.active.complete)
+assert(output.survivors.actor_slots[1].present==nil and output.survivors.actor_slots[1].read_error)
+managers[actor_manager].ActiveActorList=nil
+save.ActorContextList=natural
+typed(natural,list_type)
+slot_reader=function() return nil end
+now=32; renderer.on_inspector_sample(false,player,player)
+assert(output.survivors.actor_contexts.active.count==nil and not output.survivors.actor_contexts.active.complete)
+assert(output.survivors.actor_contexts.saved.count==nil and not output.survivors.actor_contexts.saved.complete)
+assert(output.survivors.actor_slots[1].present==false)
+local changed_calls=0
+slot_reader=function()
+    changed_calls=changed_calls+1
+    if changed_calls==1 then return saved_actor end
+    return story
+end
+now=33; renderer.on_inspector_sample(false,player,player)
+assert(output.survivors.actor_slots[1].changed and output.survivors.actor_slots[1].present==nil)
+assert(output.survivors.instances[1].registered_actor_matches_object==nil)
+local survivor_manager=managers[manager_type]
+managers[manager_type]=nil
+typed(natural,contexts); typed(context,context_type); context_count=1
+local missing_calls=0
+slot_reader=function() missing_calls=missing_calls+1; return nil end
+now=34; renderer.on_inspector_sample(false,player,player)
+assert(output.survivors.actor_contexts.saved.complete and missing_calls==0 and output.survivors.actor_slots_read_error,
+    'a saved type cannot be looked up without a live SurvivorManager')
+managers[manager_type]=survivor_manager
+local queried={}
+slot_reader=function(id) queried[id]=true; return nil end
+context.SurvivorType=999
+now=35; renderer.on_inspector_sample(false,player,player)
+assert(not queried[999] and output.survivors.actor_type_unverified,'unregistered enum value reached the engine')
+context.SurvivorType=-1
+now=36; renderer.on_inspector_sample(false,player,player)
+assert(not queried[-1] and output.survivors.actor_type_unverified,'Invalid sentinel reached the engine')
+context.SurvivorType=0
+now=37; renderer.on_inspector_sample(false,player,player)
+assert(queried[0] and queried[42] and not output.survivors.actor_type_unverified)
+reset()
+invalid_slot_signature=true
+local unsupported_calls=0
+slot_reader=function() unsupported_calls=unsupported_calls+1 end
+assert(loadfile(script,'t',env))()
+now=38; renderer.on_inspector_sample(false,player,player)
+assert(output.survivors.actor_slots_read_error and unsupported_calls==0)
 reset(); assert(renderer.on_inspector_sample==nil)
 print("Runtime inspector: owned actors, mesh and animation readback, sampling limit and teardown passed")

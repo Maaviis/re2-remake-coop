@@ -107,6 +107,13 @@ local condition_type=rope..'survivor.SurvivorCondition'
 local player_condition=rope..'survivor.player.PlayerCondition'
 local prefab_type=rope..'SurvivorPrefabInfo'
 local prefab_list='System.Collections.Generic.List`1<'..prefab_type..'>'
+local actor_type=rope..'survivor.actor.ActorCondition'
+local actor_manager=rope..'gamemastering.ActorManager'
+local save_type=actor_manager..'.GameSaveData'
+local context_type=rope..'ActorDefine.ActorContextData'
+local context_list='System.Collections.Generic.List`1<'..context_type..'>'
+local role_type=rope..'SurvivorDefine.RoleType'
+local survivor_type=rope..'SurvivorDefine.SurvivorType'
 local methods={}
 local function read_native(row,key,object,owner,method,returns,param,arg)
     if not object then return nil end
@@ -140,8 +147,94 @@ end
 local function same_object(a,b)
     if not a or not b then return false end
     if a==b then return true end
-    local ok,same=pcall(function() return a:get_address()==b:get_address() end)
+    local ok,same=pcall(function()
+        local left,right=a:get_address(),b:get_address()
+        if left and right and left~=0 and right~=0 then return left==right end
+    end)
     if ok then return same end
+end
+
+local fields={}
+local function native_field(object,owner,name,expected)
+    local key=owner..':'..name
+    if fields[key]==nil then
+        local ok,binding=pcall(function()
+            local def=assert(sdk.find_type_definition(owner))
+            local field=assert(def:get_field(name))
+            assert(not field:is_static() and field:get_type():get_full_name()==expected)
+            return {declaring=def,field=field}
+        end)
+        fields[key]=ok and binding or false
+    end
+    local binding=assert(fields[key])
+    assert(object:get_type_definition():is_a(binding.declaring))
+    return binding.field:get_data(object)
+end
+
+local function integer(value)
+    return type(value)=='number' and value%1==0 and value>=-2147483648 and value<=4294967295
+end
+
+local slot_supported,slot_api=pcall(function()
+    local enum=assert(sdk.find_type_definition(role_type):get_field('ACTOR'))
+    assert(enum:is_static() and enum:get_type():get_full_name()==role_type)
+    local role=enum:get_data(nil)
+    assert(integer(role))
+    local types={}
+    for _,field in ipairs(sdk.find_type_definition(survivor_type):get_fields()) do
+        if field:is_static() and field:get_name():match('^PL%d%d%d%d$')
+            and field:get_type():get_full_name()==survivor_type then
+            local value=field:get_data(nil)
+            assert(integer(value) and value>=0)
+            types[value]=true
+        end
+    end
+    assert(next(types))
+    local manager=assert(sdk.find_type_definition(rope..'SurvivorManager'))
+    local lookup=assert(manager:get_method('getSurvivor('..role_type..', '..survivor_type..')'))
+    local params=lookup:get_param_types()
+    assert(lookup:is_static() and lookup:get_return_type():get_full_name()==condition_type and #params==2
+        and params[1]:get_full_name()==role_type and params[2]:get_full_name()==survivor_type)
+    return {role=role,types=types,lookup=lookup,manager=manager,actor=assert(sdk.find_type_definition(actor_type))}
+end)
+
+local function actor_contexts(budget)
+    local lists={}
+    local manager_ok,manager=pcall(sdk.get_managed_singleton,actor_manager)
+    for _,source in ipairs({'active','stash','saved'}) do
+        local sample={entries={},complete=false}
+        lists[source]=sample
+        local ok=pcall(function()
+            assert(manager_ok and manager)
+            local list
+            if source=='saved' then
+                local save=assert(native_field(manager,actor_manager,'ActorGameSaveData',save_type))
+                list=native_field(save,save_type,'ActorContextList',context_list)
+            else
+                local name=source=='active' and 'ActiveActorList' or 'StashActorList'
+                list=native_field(manager,actor_manager,name,context_list)
+            end
+            local count=read_native(sample,'count',list,context_list,'get_Count','System.Int32')
+            assert(integer(count) and count>=0)
+            sample.count=count
+            local limit=math.min(count,8)
+            budget.entries=budget.entries-limit
+            sample.truncated=limit<count
+            for index=0,limit-1 do
+                local entry=assert(read_native(sample,'entry',list,context_list,'get_Item(System.Int32)',context_type,'System.Int32',index))
+                local id=native_field(entry,context_type,'SurvivorType',survivor_type)
+                local mode=native_field(entry,context_type,'EventMode','System.Boolean')
+                local event=native_field(entry,context_type,'EventID',rope..'timeline.TimelineDefine.EventID')
+                local map=native_field(entry,context_type,'MapID',rope..'gamemastering.Map.ID')
+                assert(integer(id) and type(mode)=='boolean' and integer(event) and integer(map))
+                sample.entries[#sample.entries+1]={survivor_type=id,event_mode=mode,event_id=event,map=map}
+            end
+            assert(read_native(sample,'count',list,context_list,'get_Count','System.Int32')==count)
+            sample.complete=not sample.truncated
+        end)
+        if not ok then sample.read_error=true end
+    end
+    return lists
 end
 
 local function owned_component(row,key,component,object)
@@ -150,6 +243,72 @@ local function owned_component(row,key,component,object)
     if same_object(owner,object) then return true end
     row[key..'_owner_unverified']=true
     return false
+end
+
+local function actor_slots(result,manager,prefabs,current,npc_object)
+    result.actor_slots={}
+    local manager_ok,compatible=pcall(function()
+        return slot_supported and manager and manager:get_type_definition():is_a(slot_api.manager)
+    end)
+    if not manager_ok or not compatible then result.actor_slots_read_error=true; return end
+    local function same_manager()
+        return same_object(manager,sdk.get_managed_singleton(rope..'SurvivorManager'))
+    end
+    local seen={}
+    local function lookup(id)
+        if not slot_api.types[id] then result.actor_type_unverified=true; return end
+        if seen[id] then return seen[id] end
+        if #result.actor_slots==8 then result.actor_slots_truncated=true; return end
+        local row={survivor_type=id}
+        local found={row=row}
+        seen[id]=found
+        result.actor_slots[#result.actor_slots+1]=row
+        local ok=pcall(function()
+            assert(same_manager())
+            local condition=slot_api.lookup:call(nil,slot_api.role,id)
+            local object,timeline
+            if condition then
+                assert(condition:get_type_definition():is_a(slot_api.actor))
+                assert(read_native(row,'survivor_type',condition,condition_type,'get_SurvivorType',survivor_type)==id)
+                object=assert(read_native(row,'object',condition,'via.Component','get_GameObject','via.GameObject'))
+                assert(object:get_type_definition():is_a(sdk.find_type_definition('via.GameObject')))
+                timeline=native_field(condition,actor_type,'ActorController',rope..'timeline.SurvivorActorController')
+                if timeline then
+                    assert(timeline:get_type_definition():is_a(sdk.find_type_definition(rope..'timeline.SurvivorActorController')))
+                end
+            end
+            if not same_manager() then row.changed=true; return end
+            local after=slot_api.lookup:call(nil,slot_api.role,id)
+            if not same_manager() or ((condition or after) and same_object(condition,after)~=true) then
+                row.changed=true
+                return
+            end
+            row.present=condition~=nil
+            if object then
+                if current then row.current_player=same_object(object,current) end
+                if npc_object then row.current_npc=same_object(object,npc_object) end
+                row.timeline_controller_owned=owned_component(row,'timeline_controller',timeline,object)
+                found.object=object
+                found.condition=condition
+            end
+        end)
+        if not ok then row.read_error=true end
+        return found
+    end
+    -- Prioritize observed prefab instances. Contexts also identify types whose
+    -- objects have already disappeared from the prefab list.
+    for _,prefab in ipairs(prefabs) do
+        local found=lookup(prefab.row.survivor_type)
+        if found and found.object and prefab.object then
+            prefab.row.registered_actor_matches_object=same_object(found.object,prefab.object)
+            if prefab.condition then
+                prefab.row.registered_actor_matches_condition=same_object(found.condition,prefab.condition)
+            end
+        end
+    end
+    for _,source in ipairs({'active','stash','saved'}) do
+        for _,entry in ipairs(result.actor_contexts[source].entries) do lookup(entry.survivor_type) end
+    end
 end
 
 local function condition_sample(row,object,condition,budget)
@@ -203,7 +362,9 @@ end
 
 local function survivor_inventory(renderer_player,camera_object)
     local result={instances={},player={}}
-    local budget={left=32}
+    local budget={left=32,entries=64}
+    result.actor_contexts=actor_contexts(budget)
+    local actor_prefabs={}
     local area_ok,area=pcall(function() return require('re2_coop.campaign_pose_scope').read_area() end)
     if area_ok then result.area=area else result.area_read_error=true end
     local players=sdk.get_managed_singleton(rope..'PlayerManager')
@@ -223,17 +384,21 @@ local function survivor_inventory(renderer_player,camera_object)
     local list=read_native(result,'registry',manager,rope..'SurvivorManager','get_PrefabInfoList',prefab_list)
     result.registry_available=list~=nil
     local count=read_native(result,'registry_count',list,prefab_list,'get_Count','System.Int32')
-    if not count or count<0 then return result end
+    if not count or count<0 then
+        actor_slots(result,manager,actor_prefabs,current,npc_object)
+        return result
+    end
     result.registry_count=count
-    result.truncated=count>64
+    result.truncated=count>budget.entries
     local type_ok,component_type=pcall(sdk.typeof,condition_type)
-    for index=0,math.min(count,64)-1 do
+    for index=0,math.min(count,budget.entries)-1 do
         local info=read_native(result,'entry',list,prefab_list,'get_Item(System.Int32)',prefab_type,'System.Int32',index)
         if info and read_native(result,'instantiated',info,prefab_type,'get_Instantiated','System.Boolean') then
             local row={}
             row.role=read_native(row,'role',info,prefab_type,'get_RoleType',rope..'SurvivorDefine.RoleType')
             row.survivor_type=read_native(row,'survivor_type',info,prefab_type,'get_SurvivorType',rope..'SurvivorDefine.SurvivorType')
             local obj=read_native(row,'object',info,prefab_type,'get_GameObject','via.GameObject')
+            local prefab_condition
             row.object_present=obj~=nil
             if obj then
                 if current then row.current_player=same_object(obj,current) end
@@ -244,15 +409,20 @@ local function survivor_inventory(renderer_player,camera_object)
                         local condition=read_native(row,'condition',obj,'via.GameObject','getComponent(System.Type)','via.Component',
                             'System.Type',component_type)
                         condition_sample(row,obj,condition,budget)
+                        if condition and not row.condition_owner_unverified then prefab_condition=condition end
                     else
                         row.condition_read_error=true
                     end
                 end
             end
+            if slot_supported and row.role==slot_api.role and integer(row.survivor_type) then
+                actor_prefabs[#actor_prefabs+1]={row=row,object=obj,condition=prefab_condition}
+            end
             result.instances[#result.instances+1]=row
         end
     end
     result.instance_count=#result.instances
+    actor_slots(result,manager,actor_prefabs,current,npc_object)
     return result
 end
 

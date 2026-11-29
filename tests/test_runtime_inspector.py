@@ -95,3 +95,19 @@ class InspectorTests(unittest.TestCase):
             'player': {'active_banks': 2**48, 'vital': False, 'fsm_owned': 12, 'pad_kind': 3}}})
         self.assertEqual(self.read()['renderer']['survivors'],
                          {'area': {'scenario': 0, 'map': 12, 'area': 4}, 'player': {'pad_kind': 3}})
+
+    def test_registered_actors_and_saved_contexts_keep_only_bounded_observations(self):
+        context = {'survivor_type': 42, 'event_mode': False, 'event_id': 9, 'map': 12}
+        self.write('dev_inspector', {'at': 100, 'status': 'sampled', 'survivors': {
+            'instances': [{'registered_actor_matches_object': False}],
+            'actor_slots': [{'survivor_type': 42, 'present': False, 'address': 'private'}] * 10,
+            'actor_contexts': {'active': {'count': 9, 'complete': False, 'truncated': True,
+                              'entries': [dict(context, path='private')] * 9},
+                               'stash': {'read_error': True}, 'saved': {'count': 2**48, 'complete': None}},
+        }})
+        data = self.read()['renderer']['survivors']
+        self.assertEqual(data['instances'], [{'registered_actor_matches_object': False}])
+        self.assertEqual(data['actor_slots'], [{'survivor_type': 42, 'present': False}] * 8)
+        self.assertEqual(data['actor_contexts'], {'active': {'count': 9, 'complete': False, 'truncated': True,
+                                                            'entries': [context] * 8},
+                                                 'stash': {'read_error': True}, 'saved': {}})

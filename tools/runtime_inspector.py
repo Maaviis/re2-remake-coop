@@ -94,7 +94,8 @@ def pose(data, now):
 
 NATIVE_INTEGERS = frozenset({'role', 'survivor_type', 'vital', 'pad_kind', 'active_banks', 'fsm_layer_count',
                              'fsm_tree_count', 'fsm_tree0_node_hash',
-                             'registry_count', 'instance_count', 'index', 'target', 'bank_type', 'scenario', 'map', 'area'})
+                             'registry_count', 'instance_count', 'count', 'event_id', 'index', 'target', 'bank_type',
+                             'scenario', 'map', 'area'})
 
 
 def native_fields(source, *keys):
@@ -115,7 +116,8 @@ def native_condition(source):
     row = native_fields(source, 'role', 'survivor_type', 'object_present', 'current_player', 'current_npc', 'receiver_type_unverified',
                         'condition_present', 'vital', 'pad_kind', 'controller_owned', 'active_banks', 'joints_ready',
                         'fsm_owned', 'fsm_layer_count', 'fsm_layers_truncated', 'timeline_controller_owned',
-                        'fsm_tree_count', 'fsm_tree0_node_hash')
+                        'fsm_tree_count', 'fsm_tree0_node_hash', 'registered_actor_matches_object',
+                        'registered_actor_matches_condition')
     for family in ('object', 'condition', 'controller', 'timeline_controller', 'motion', 'fsm'):
         for suffix in ('_read_error', '_owner_unverified'):
             if source.get(family + suffix) is True:
@@ -130,7 +132,8 @@ def native_condition(source):
 
 def native_inventory(source):
     out = native_fields(source, 'read_error', 'registry_available', 'registry_count', 'instance_count', 'truncated',
-                        'player_matches_renderer', 'camera_on_player_object', 'receiver_type_unverified')
+                        'player_matches_renderer', 'camera_on_player_object', 'receiver_type_unverified',
+                        'actor_slots_read_error', 'actor_slots_truncated', 'actor_type_unverified')
     for key in ('registry', 'current_player', 'entry', 'instantiated', 'npc', 'area'):
         if source.get(key + '_read_error') is True:
             out[key + '_read_error'] = True
@@ -141,6 +144,26 @@ def native_inventory(source):
     entries = source.get('instances')
     if isinstance(entries, list):
         out['instances'] = [native_condition(row) for row in entries[:64] if isinstance(row, dict)]
+    slots = source.get('actor_slots')
+    if isinstance(slots, list):
+        out['actor_slots'] = [
+            native_fields(row, 'survivor_type', 'present', 'changed', 'read_error', 'current_player', 'current_npc',
+                          'timeline_controller_owned', 'timeline_controller_owner_unverified',
+                          'timeline_controller_read_error', 'receiver_type_unverified')
+            for row in slots[:8] if isinstance(row, dict)
+        ]
+    contexts = source.get('actor_contexts')
+    if isinstance(contexts, dict):
+        out['actor_contexts'] = {}
+        for key in ('active', 'stash', 'saved'):
+            sample = contexts.get(key)
+            if isinstance(sample, dict):
+                projected = native_fields(sample, 'count', 'complete', 'truncated', 'read_error', 'receiver_type_unverified')
+                rows = sample.get('entries')
+                if isinstance(rows, list):
+                    projected['entries'] = [native_fields(row, 'survivor_type', 'event_mode', 'event_id', 'map')
+                                            for row in rows[:8] if isinstance(row, dict)]
+                out['actor_contexts'][key] = projected
     return out
 
 
