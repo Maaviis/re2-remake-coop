@@ -63,7 +63,8 @@ local function fresh(timestamp, limit)
 end
 
 local function read_marker()
-    local contents = fs.read(filename)
+    local read_ok, contents = pcall(fs.read, filename)
+    if not read_ok then return nil, 'unreadable' end
     if type(contents) ~= "string" or contents == "" or #contents > 4096 then return nil end
     local data = json.load_string(contents)
     if type(data) ~= "table" or data.schema ~= 1 or data.connected ~= true
@@ -506,8 +507,15 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if sample_due then terminal_command(ok and player or nil) end
     marker = nil
     if ok and player ~= nil then
-        local read_ok, result = pcall(read_marker)
-        if read_ok then marker = result end
+        local read_ok, result, reason = pcall(read_marker)
+        if read_ok then
+            marker = result
+            if reason == 'unreadable' and avatar_visible and campaign_enabled() and pose_is_fresh(accepted_pose) then
+                -- Admission below still checks the live native binding and
+                -- both campaign leases. Never refresh the cached source age.
+                marker = accepted_pose
+            end
+        end
     end
     local pose = pose_is_fresh(marker) and marker or nil
     local viewer_role

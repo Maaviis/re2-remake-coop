@@ -231,6 +231,7 @@ local function fixture(with_avatar)
             if filename == "re2_coop_observer.json" then return f.observer and "observer" or nil end
             assert(filename == "re2_coop_guest_pose.json")
             f.marker_reads=(f.marker_reads or 0)+1
+            if f.pose_read_error then error('pose file temporarily unreadable') end
             if f.bad_read then error("invalid file") end
             return "fixture"
         end},
@@ -619,6 +620,46 @@ local function campaign_peer(role, with_avatar)
         campaign_local_context={request_id=id, player='10', scene='20'}}
     guest.document.pose.campaign_area = guest.native_area
     return guest
+end
+
+for _,role in ipairs({'H','G'}) do
+    local guest=campaign_peer(role,true)
+    guest.document.pose.motion={id=160}
+    guest.avatar_ready=true
+    render(guest);render(guest)
+    local created,clears=guest.created,guest.avatar_clears
+    guest.pose_read_error=true
+    render(guest)
+    assert(guest.created==created and guest.avatar_clears==clears,
+        'a file read exception must not rebuild a peer whose independent current campaign lease is valid')
+    guest.pose_read_error=false
+    guest.document.connected=false
+    render(guest)
+    assert(guest.avatar_clears>clears, 'an explicit disconnection must still clear the peer immediately')
+    local applied=guest.avatar_updates
+    guest.pose_read_error=true
+    render(guest);render(guest)
+    assert(guest.avatar_updates==applied,
+        'a file exception must never resurrect pose history after explicit disconnection')
+    guest.pose_read_error=false
+    guest.document.connected=true
+    guest.document.sequence=2
+    render(guest);render(guest)
+    clears=guest.avatar_clears
+    guest.pose_read_error=true
+    guest.now=106
+    render(guest)
+    assert(guest.avatar_clears>clears, 'read exceptions must not extend campaign or source leases')
+
+    local replaced=campaign_peer(role,true)
+    replaced.document.pose.motion={id=160}
+    replaced.avatar_ready=true
+    render(replaced);render(replaced)
+    clears=replaced.avatar_clears
+    replaced.pose_read_error=true
+    replaced.peer.snapshot_epoch='replacement'
+    render(replaced)
+    assert(replaced.avatar_clears>clears, 'cached poses must be rejected when native peer membership changes')
 end
 
 do
