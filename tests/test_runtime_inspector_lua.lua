@@ -25,6 +25,7 @@ transform.get_rotation=function()
 end
 local camera_transform = {get_rotation=function() return {x=2,y=0,z=0,w=2} end}
 local camera = getter({get_GameObject=getter({get_Transform=camera_transform})})
+camera:call('get_GameObject').get_address=function() return 107 end
 local player = getter({get_DrawSelf=true, get_Transform=transform, ["getComponent(System.Type)"]=function(t)
     if t == "via.motion.Motion" then return motion end
     assert(t == "via.render.Mesh"); return mesh
@@ -34,11 +35,103 @@ local campaign = {
     read_release=function() return {session_id='private-session',attempt_id='private-attempt'} end,
     observed_context=function() return {player_address=101,scene_address=102,area={}} end,
     scene_address=function() return 102 end,
-    read_area=function() return {} end,
+    read_area=function() return {scenario=0,map=12,area=4} end,
     same_area=function() return true end,
     peer_matches=function() return not unbound end,
 }
 
+-- A normally cast story actor has its own condition. Sampling global player
+-- health for every row would silently hide the injury divergence under test.
+local rope='app.ropeway.'
+local manager_type=rope..'SurvivorManager'
+local player_type=rope..'PlayerManager'
+local condition_type=rope..'survivor.SurvivorCondition'
+local player_condition=rope..'survivor.player.PlayerCondition'
+local prefab_type=rope..'SurvivorPrefabInfo'
+local list_type='System.Collections.Generic.List`1<'..prefab_type..'>'
+local fsm_type='via.motion.MotionFsm2'
+local signatures={}
+local function methods(owner, rows) signatures[owner]=rows end
+methods(player_type,{get_CurrentPlayer='via.GameObject',get_CurrentPlayerCondition=player_condition})
+methods(manager_type,{get_PrefabInfoList=list_type,get_Npc=rope..'survivor.npc.NpcCondition'})
+methods(list_type,{get_Count='System.Int32',['get_Item(System.Int32)']=prefab_type})
+methods(prefab_type,{get_Instantiated='System.Boolean',get_GameObject='via.GameObject',
+    get_RoleType=rope..'SurvivorDefine.RoleType',get_SurvivorType=rope..'SurvivorDefine.SurvivorType'})
+methods('via.Component',{get_GameObject='via.GameObject'})
+methods('via.GameObject',{['getComponent(System.Type)']='via.Component'})
+methods(condition_type,{get_HitPointVital=rope..'SurvivorDefine.Vital',get_Controller=rope..'survivor.SurvivorController',
+    get_MotionFsm2=fsm_type})
+methods(player_condition,{get_PadKind=rope..'InputDefine.PadKind'})
+methods(fsm_type,{getLayerCount='System.UInt32',['getLayer(System.UInt32)']='via.motion.MotionFsm2Layer'})
+methods('via.behaviortree.BehaviorTree',{getTreeCount='System.UInt32',['getCurrentNodeNameHash(System.UInt32)']='System.UInt32'})
+methods('via.motion.MotionFsm2Layer',{get_LocalBankType='System.UInt32',get_TargetMotionLayerNo='System.Int32',
+    get_OverwriteLocalBankType='System.Int32'}) -- deliberately wrong return type
+local actor_condition=rope..'survivor.actor.ActorCondition'
+local timeline_controller=rope..'timeline.SurvivorActorController'
+local bases={[actor_condition]=condition_type,[player_condition]=condition_type,[condition_type]='via.Component',
+    [rope..'survivor.npc.NpcCondition']=condition_type,[timeline_controller]='via.Component',
+    [fsm_type]='via.behaviortree.BehaviorTree',['via.behaviortree.BehaviorTree']='via.Component'}
+local function metadata(owner)
+    return {get_full_name=function() return owner end,is_a=function(_,expected)
+        local name=owner
+        while name do
+            if name==expected:get_full_name() then return true end
+            name=bases[name]
+        end
+        return false
+    end,get_field=function(_,key)
+        assert(owner==actor_condition and key=='ActorController')
+        return {is_static=function() return false end,get_type=function() return metadata(timeline_controller) end,
+            get_data=function(_,obj) return obj.timeline end}
+    end,get_method=function(_,key)
+        local returns=(signatures[owner] or {})[key]
+        if not returns then return nil end
+        local function td(name) return {get_full_name=function() return name end} end
+        local parameter=key:match('%(([^)]+)%)')
+        return {get_return_type=function() return td(returns) end,is_static=function() return false end,
+            get_param_types=function() return parameter and {td(parameter)} or {} end,
+            call=function(_,receiver,...) return receiver:call(key,...) end}
+    end}
+end
+local function identified(address, values)
+    local o=getter(values)
+    o.get_address=function() return address end
+    return o
+end
+local pad_calls=0
+local own=identified(102,{get_GameObject=player,get_PadKind=function() pad_calls=pad_calls+1; return 3 end,
+    get_HitPointVital=0})
+local extra
+local npc=identified(104,{})
+local mismatched_calls=0
+local native_layer=getter({get_LocalBankType=8,get_TargetMotionLayerNo=2,
+    get_OverwriteLocalBankType=function() mismatched_calls=mismatched_calls+1; return 1 end})
+local native_fsm=getter({get_GameObject=function() return extra end,getLayerCount=1,['getLayer(System.UInt32)']=native_layer,
+    getTreeCount=2,['getCurrentNodeNameHash(System.UInt32)']=function(index) assert(index==0); return 9124249 end})
+local wrong_owner=false
+local story=identified(105,{get_GameObject=function() return wrong_owner and player or extra end,
+    get_HitPointVital=2,get_MotionFsm2=native_fsm})
+story.get_type_definition=function() return metadata(actor_condition) end
+story.timeline=getter({get_GameObject=function() return extra end})
+extra=identified(106,{['getComponent(System.Type)']=function(t) assert(t==condition_type); return story end})
+local count, info_reads, registry_reads=3,0,0
+local active=getter({get_Instantiated=true,get_GameObject=extra,get_RoleType=2,get_SurvivorType=42})
+local dormant=getter({get_Instantiated=false})
+local list=getter({get_Count=function() return count end,['get_Item(System.Int32)']=function(i)
+    info_reads=info_reads+1; return i==1 and active or dormant
+end})
+local managers={
+    [player_type]=getter({get_CurrentPlayer=player,get_CurrentPlayerCondition=own}),
+    [manager_type]=getter({get_PrefabInfoList=function() registry_reads=registry_reads+1; return list end,get_Npc=npc}),
+}
+local function typed(object,name)
+    object.get_type_definition=function() return metadata(name) end
+end
+for name,object in pairs(managers) do typed(object,name) end
+typed(player,'via.GameObject'); typed(extra,'via.GameObject'); typed(own,player_condition)
+typed(npc,rope..'survivor.npc.NpcCondition'); typed(story.timeline,timeline_controller)
+typed(native_fsm,fsm_type); typed(native_layer,'via.motion.MotionFsm2Layer')
+typed(active,prefab_type); typed(dormant,prefab_type); typed(list,list_type)
 local renderer = {}
 local env = setmetatable({os={time=function() return now end},
     require=function(module)
@@ -57,6 +150,7 @@ local env = setmetatable({os={time=function() return now end},
         assert(path=="re2_coop_dev_inspector.json"); writes=writes+1; output=data
     end},
     sdk={get_primary_camera=function() camera_reads=camera_reads+1; if camera_error then error('camera read failed') end; return camera end,
+        find_type_definition=metadata,get_managed_singleton=function(name) return managers[name] end,
         get_tdb_version=function() return 70 end, typeof=function(name) return name end}}, {__index=_G})
 assert(loadfile(script, "t", env))()
 assert(writes==0)
@@ -70,8 +164,22 @@ assert(output.received_head_bound and output.received_head_rotation[2]==1)
 renderer.on_inspector_sample(false,player,nil)
 assert(writes==2 and output.partner.present==false and output.preview.present==true)
 assert(camera_reads==1 and receipt_reads==1, 'shared optional probes ran more than once per second')
+local inventory=assert(output.survivors,'native survivor inventory missing')
+assert(inventory.player_matches_renderer and inventory.player.pad_kind==3 and inventory.player.vital==0)
+assert(#inventory.instances==1 and inventory.instances[1].survivor_type==42 and inventory.instances[1].role==2)
+assert(inventory.instances[1].vital==2 and inventory.instances[1].current_player==false)
+assert(inventory.instances[1].timeline_controller_owned,'native Actor condition needs its own timeline controller checked')
+assert(inventory.instances[1].fsm_tree0_node_hash==9124249 and inventory.instances[1].fsm_tree_count==2)
+assert(inventory.instance_count==1)
+assert(inventory.instances[1].fsm_layers[1].bank_type==8 and inventory.instances[1].fsm_layers[1].target==2)
+assert(inventory.instances[1].fsm_layers[1].bank_override_read_error and mismatched_calls==0)
+assert(inventory.area.map==12 and inventory.area.area==4)
+assert(inventory.camera_on_player_object==false)
+assert(registry_reads==1 and info_reads==3)
+count=80
 now=22; renderer.on_inspector_sample(false,player,getter({}))
 assert(output.partner.read_error and output.preview==nil)
+assert(output.survivors.truncated and info_reads==67)
 now=23; head_error,root_error,camera_error=true,true,true
 renderer.on_inspector_sample(false,player,player)
 assert(output.player.frame==2.5 and output.partner.mesh_id=='pl0001', 'optional rotation error discarded actor sample')
@@ -84,11 +192,20 @@ assert(not output.received_head_bound and output.received_head_rotation==nil, 'u
 now=25; unbound=false; receipt_age=4
 renderer.on_inspector_sample(false,player,player)
 assert(not output.received_head_bound and output.received_head_rotation==nil, 'stale received head was compared')
-now=26; receipt_age=0; receipt_attempt='other-attempt'
+now=26; receipt_age=0; receipt_attempt='other-attempt'; wrong_owner=true
 renderer.on_inspector_sample(false,player,player)
 assert(not output.received_head_bound and output.player.frame==2.5, 'foreign attempt head was compared')
+local wrong=output.survivors.instances[1]
+assert(wrong.condition_owner_unverified and wrong.vital==nil and wrong.fsm_layers==nil)
+assert(output.survivors.player.vital==0 and output.player.frame==2.5)
 now=27; receipt_attempt='private-attempt'; receipt_error=true
 renderer.on_inspector_sample(false,player,player)
 assert(output.received_head_rotation_read_error and output.player.frame==2.5, 'receipt error discarded actor sample')
+local before=pad_calls
+typed(own,actor_condition)
+now=28; renderer.on_inspector_sample(false,player,player)
+assert(pad_calls==before and output.survivors.player.pad_kind==nil and output.survivors.player.pad_kind_read_error,
+    'a mutated canonical condition of Actor type must never receive a PlayerCondition pad getter')
+assert(output.survivors.player.vital==0 and output.survivors.instance_count==1)
 reset(); assert(renderer.on_inspector_sample==nil)
 print("Runtime inspector: owned actors, mesh and animation readback, sampling limit and teardown passed")

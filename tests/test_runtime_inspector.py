@@ -77,3 +77,21 @@ class InspectorTests(unittest.TestCase):
         view = self.read()['renderer']
         self.assertNotIn('received_head_rotation', view)
         self.assertNotIn('partner_head_to_received', view['comparison_deg'])
+
+    def test_native_survivors_expose_owner_specific_vital_and_fsm_only(self):
+        self.write('dev_inspector', {'at': 100, 'status': 'sampled', 'survivors': {
+            'player_matches_renderer': True, 'player': {'pad_kind': 3, 'vital': 0, 'address': 'private'},
+            'instances': [{'role': 2, 'survivor_type': 42, 'vital': 2, 'current_player': False,
+                           'fsm_layers': [{'bank_type': 8, 'target': 2, 'path': 'private'}]}]}})
+        inventory = self.read()['renderer']['survivors']
+        self.assertEqual(inventory['player'], {'pad_kind': 3, 'vital': 0})
+        self.assertEqual(inventory['instances'][0]['fsm_layers'], [{'bank_type': 8, 'target': 2}])
+        self.assertNotIn('private', json.dumps(inventory))
+
+    def test_native_survivors_project_area_and_reject_mistyped_or_pointer_sized_fields(self):
+        self.write('dev_inspector', {'at': 100, 'status': 'sampled', 'survivors': {
+            'area': {'scenario': 0, 'map': 12, 'area': 4, 'private_id': 'private'},
+            'player_matches_renderer': 1, 'registry_count': True,
+            'player': {'active_banks': 2**48, 'vital': False, 'fsm_owned': 12, 'pad_kind': 3}}})
+        self.assertEqual(self.read()['renderer']['survivors'],
+                         {'area': {'scenario': 0, 'map': 12, 'area': 4}, 'player': {'pad_kind': 3}})

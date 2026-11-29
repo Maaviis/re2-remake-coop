@@ -92,10 +92,64 @@ def pose(data, now):
             "motion": selected(obj(value.get("motion")), "bank", "id", "frame", "end_frame")}
 
 
+NATIVE_INTEGERS = frozenset({'role', 'survivor_type', 'vital', 'pad_kind', 'active_banks', 'fsm_layer_count',
+                             'fsm_tree_count', 'fsm_tree0_node_hash',
+                             'registry_count', 'instance_count', 'index', 'target', 'bank_type', 'scenario', 'map', 'area'})
+
+
+def native_fields(source, *keys):
+    result = {}
+    for key in keys:
+        value = source.get(key)
+        if key in NATIVE_INTEGERS:
+            if type(value) is int and -(2**31) <= value <= 2**32 - 1:
+                result[key] = value
+        elif type(value) is bool:
+            result[key] = value
+        if source.get(key + '_read_error') is True:
+            result[key + '_read_error'] = True
+    return result
+
+
+def native_condition(source):
+    row = native_fields(source, 'role', 'survivor_type', 'object_present', 'current_player', 'current_npc', 'receiver_type_unverified',
+                        'condition_present', 'vital', 'pad_kind', 'controller_owned', 'active_banks', 'joints_ready',
+                        'fsm_owned', 'fsm_layer_count', 'fsm_layers_truncated', 'timeline_controller_owned',
+                        'fsm_tree_count', 'fsm_tree0_node_hash')
+    for family in ('object', 'condition', 'controller', 'timeline_controller', 'motion', 'fsm'):
+        for suffix in ('_read_error', '_owner_unverified'):
+            if source.get(family + suffix) is True:
+                row[family + suffix] = True
+    layers = source.get('fsm_layers')
+    if isinstance(layers, list):
+        row['fsm_layers'] = [native_fields(layer, 'index', 'target', 'bank_type', 'bank_override', 'layer_read_error',
+                                           'receiver_type_unverified')
+                             for layer in layers[:8] if isinstance(layer, dict)]
+    return row
+
+
+def native_inventory(source):
+    out = native_fields(source, 'read_error', 'registry_available', 'registry_count', 'instance_count', 'truncated',
+                        'player_matches_renderer', 'camera_on_player_object', 'receiver_type_unverified')
+    for key in ('registry', 'current_player', 'entry', 'instantiated', 'npc', 'area'):
+        if source.get(key + '_read_error') is True:
+            out[key + '_read_error'] = True
+    if isinstance(source.get('area'), dict):
+        out['area'] = native_fields(source['area'], 'scenario', 'map', 'area')
+    if isinstance(source.get('player'), dict):
+        out['player'] = native_condition(source['player'])
+    entries = source.get('instances')
+    if isinstance(entries, list):
+        out['instances'] = [native_condition(row) for row in entries[:64] if isinstance(row, dict)]
+    return out
+
+
 def renderer(data, now):
     if data.get("status") != "sampled":
         return {"status": "scene_unavailable" if data.get("status") == "scene_unavailable" else "read_error"}
     out = {"status": "sampled", **selected(data, 'received_head_bound')}
+    if isinstance(data.get('survivors'), dict):
+        out['survivors'] = native_inventory(data['survivors'])
     rotation_fields(data, out, 'camera_rotation')
     for key in ('received_head_rotation_available', 'received_head_rotation_read_error'):
         if type(data.get(key)) is bool:
