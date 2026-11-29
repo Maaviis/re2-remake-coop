@@ -1,0 +1,288 @@
+# Native Engine Integration First
+
+## Ausgangslage und Evidenz
+
+Ausgangspunkt ist `5b4f3c9` und das neue Zwei-PC-Feedback vom 29. November
+2026. Der verbesserte Bewegungsrenderer und seine Lebenszyklusprüfungen
+bleiben die Basis. Der Spieleractor besitzt eigene Meshes, eine native
+Motion mit kopierten lokalen Banks und angehängte Ausrüstung. Eine zweite
+vollständige native Spielerinstanz ist damit bisher nicht nachgewiesen.
+Der gemeinsame Tankstellenabschnitt ist das nächste Abnahmeziel.
+
+Die Architekturprüfung ging den folgenden Reparaturen voraus. Native
+Codex-Subagents mit getrennten Schreibbereichen untersuchten die Systeme.
+`gpt-6.2-astra/high` prüfte Charakterregistrierung und Prefabs,
+`gpt-6.2-sol/high` Animation und Movement und `gpt-6.1-sol/high` die beiden
+Bereiche Welt/Events und Gegner/Kampf. Der Koordinator untersuchte Ausrüstung,
+Licht und Audio. Die hohen Stufen waren für native Besitzerzuordnung,
+Variantenidentität und Freigabebindung erforderlich. Astra überprüft die
+fertigen Animations- und Netzwerkänderungen unabhängig. Alle genannten
+Modelle wurden tatsächlich als native Subagents aufgerufen.
+
+Die installierte TDB 70 wurde ausschließlich lesend untersucht. Der dabei
+geprüfte RE2-Executable-Hash lautet
+`6caaa815bf9e95f8a841bc81fdf29fec55e836c87bab8a76d55c69bef9ada941`.
+Vorhandene Methoden sind E1-Schnittstellennachweise. Ihr sicheres Verhalten
+in einer zweiten nativen Instanz benötigt eigene E3-/E4-Nachweise.
+
+## Externe Referenzen und Lizenzprüfung
+
+EMV-Engine wurde auf `a8a89961fde640d542afc72bd66fd8e12f3b82b3`
+festgehalten. Der Spawner verwendet den Survivor-Register und dessen
+Player-/Npc-/Actor-Prefabs. Er behandelt ausdrücklich auch den Fall, dass
+ein neuer Survivor zum aktuellen Spieler wird. Das ist ein untersuchter
+Lebenszykluskonflikt. Die Utility-Bibliothek bietet Referenzen für native
+MotionInfo-Abfragen und Ressourcen. [EMV-Spawner](https://github.com/alphazolam/EMV-Engine/blob/a8a89961fde640d542afc72bd66fd8e12f3b82b3/Enemy%20Spawner/reframework/autorun/Enemy%20Spawner.lua)
+
+EMV-Engine verwendet MIT, Copyright 2024 alphaZomega. REFramework wurde
+für die Quellprüfung auf `22c713cef9372b918c08d3c0550fcec0ea6714e4`
+festgehalten und verwendet ebenfalls MIT. Bei einer Codeübernahme sind
+Urheber- und Lizenzhinweise mitzuführen. Diese Prüfung übernimmt zunächst
+API-Erkenntnisse und eigene Implementierungen. Der vollständige EMV-Init
+wird dadurch keine zusätzliche Laufzeitabhängigkeit.
+[EMV-Lizenz](https://github.com/alphazolam/EMV-Engine/blob/a8a89961fde640d542afc72bd66fd8e12f3b82b3/LICENSE.md),
+[REFramework-Lizenz](https://github.com/praydog/REFramework/blob/22c713cef9372b918c08d3c0550fcec0ea6714e4/LICENSE)
+
+REFramework dokumentiert native Methodenaufrufe, Transform-Zugriff sowie
+Callbacks vor und nach Moduleinträgen. Die Reihenfolge ist für die Trennung
+von Beobachtung, nativer Animation und abschließender Gelenkanwendung
+relevant. Die Existenz eines allgemeinen Callbacks bestätigt noch keine
+geeignete Ausführungsstelle für RE2-IK.
+[SDK](https://refdocs.praydog.com/api/sdk.html),
+[Callbacks](https://refdocs.praydog.com/api/re.html),
+[FSM-Editor](https://refdocs.praydog.com/bhvt_editor/bhvt_editor.html)
+
+Die RE2-Taschenlampensteuerung in REFramework verwendet globale
+Illumination-/SweetLight-Zustände. Für einen unabhängigen Partner müssen
+seine eigenen Lichtobjekte identifiziert werden. Eine globale Aktivierung
+kann die lokale Lampe beeinflussen.
+[ManualFlashlight](https://github.com/praydog/REFramework/blob/22c713cef9372b918c08d3c0550fcec0ea6714e4/src/mods/ManualFlashlight.cpp)
+
+Das Verbraucherpaket verwendet weiterhin die gepinnten REFramework-Header
+`d1461375aee4ec3f313170f8eaad12064eb542d9`. Die neuere Quellreferenz oben
+bezeichnet die Untersuchung. Sie bedeutet keinen Austausch des installierten
+Frameworks. Das untersuchte Refdocs-Repository stand auf
+`5fe725b3e306de787f4ef7b037077f523b64d529`. Es wurde keine eigenständige
+Lizenzdatei gefunden. Dokumentation wird verlinkt, ihr Text und Beispielcode
+werden nicht übernommen.
+
+## Native Character Integration
+
+Die tatsächliche TDB bestätigt einzelne Player- und Npc-Slots im
+SurvivorManager sowie eine Actor-Sammlung. PlayerManager stellt den aktuellen
+Spieler, dessen Condition und Eingabe bereit. ActorCondition verweist auf
+einen Timeline-SurvivorActorController. Seine Fähigkeit zu unabhängigem
+Gameplay und schadensfreier Registrierung ist offen.
+
+Vor einer Instanziierung sind aktueller Player, Npc, Actor-Bestand, Kamera,
+Eingabe, Speichereigentümer und Event-Eigentümer zu erfassen. Danach müssen
+Registrierung und Entfernung ausschließlich das eigene Objekt betreffen.
+Die Entfernung nach SurvivorType verlangt eine Prüfung auf vorhandene
+Storyfiguren desselben Typs. Ordner-Resets sind kein geeigneter Rückweg.
+
+Der nächste native Integrationsschritt ist eine explizite isolierte
+Actor-Prefab-Probe mit diesen Vorher-/Nachher-Belegen. Bis dahin bleibt
+die sichere bestehende Rendererinstanz erhalten. Die vollständige zweite
+native Controllerinstanz ist E0, ihre verfügbaren Schnittstellen sind E1.
+
+`b7c4712` erweitert die vorhandene optionale Laufzeitsonde. Sie erfasst native
+Player-/Npc-/Actor-Prefabs, Komponentenbesitzer, Vital-/Pad-Zustand, Motion-Banks
+und FSM-Layer. Die Abfrage verlangt passende native Empfängertypen. Sie liest
+höchstens 64 Registereinträge und 32 FSM-Layer pro Sekunde. Einzelne Lesefehler
+verdrängen keinen bestehenden Rendererbeleg. Es gibt keine Instanziierung,
+Registrierungsänderung oder globale Kamera-/Eingabeänderung.
+[Aktivierung und Feldgrenzen](../testing/RUNTIME_INSPECTOR.md)
+
+## Animation und Movement
+
+Der Ausgangsbuild überträgt Bank-ID, Motion-ID und Namen, lässt jedoch den
+nativen BankType weg. Der Renderer versucht Varianten auf seiner aktiven
+Layer. Bei gleichem ID-Paar kann eine andere native Waffen-, Zustands- oder
+Situationsvariante sichtbar werden. Ein erhaltener Clipname mit OLF oder
+KFF allein beweist keinen Verletzungszustand.
+
+Die TDB bestätigt MotionNodeCtrl.get_MotionBankType und eine typisierte
+Motion.getMotionInfo-Abfrage mit MotionInfo.get_MotionName. Native
+SurvivorMotionBankSetting berücksichtigt Condition, Vital, Situation,
+Kostüm und Waffe. Daher werden native Bankidentität und exakter Clip
+erhalten. Eine manuelle Zuordnung aller Verletzungsanimationen entfällt.
+
+1. `44354c1` erhält den optionalen BankType durch Observer, Bridge und beide Empfänger.
+2. Vor dem Umschalten wird der tatsächliche native Clipname geprüft und die
+   beobachtete Variante bevorzugt. Eine unbestätigte Variante darf keinen
+   bereits bestätigten Avatarclip ersetzen.
+3. Alte Datenformate behalten einen überprüften Legacy-Pfad. Schnelle
+   Wechsel, gleiches ID-Paar mit anderem Namen, fehlende Ressourcen und
+   Nachrichtenreihenfolge besitzen Regressionen.
+4. Den Eintritt in native Blends separat prüfen. Die aktuelle Phase darf
+   beim Dominanzwechsel keine nachträgliche harte Framekorrektur erzeugen.
+
+`cdcb9f9` verwendet `MotionInfo.get_MotionEndFrame` des
+tatsächlich gewählten Empfängerclips. Eine Quelle mit 1100 Frames darf auf
+einen verifizierten lokalen Alias mit 2560 Frames treffen. Der Startframe
+wird deshalb normalisiert übertragen. Nur Schleifen werden am Zyklusende
+auf null gewickelt. Bei fehlenden Metadaten oder einer Rücklesung, die den
+ausgehenden und eingehenden Clip nicht unterscheiden kann, bleibt der
+bisherige Abgleich erhalten. Ein abgelaufenes Blendfenster ist kein Beweis
+für den tatsächlichen nativen Clipwechsel. Nach einer eindeutig bestätigten
+Überblendung bleibt der normale Abgleich für einen späteren Neustart
+desselben einmaligen Clips verfügbar.
+
+Der konkrete Wechsel normal/verletzt innerhalb der Tankstelle braucht
+zeitlich gepaarte Quellen für BankType, Clip, Layer, Condition und Vital.
+Die bisherige Statuszeile bestätigt nur eine ausstehende Rücklesung.
+Die unterschiedliche native Bedeutung von OLF und KFF wird deshalb nicht
+als Verletzungsursache ausgegeben. Es wird kein Gesundheitswert verändert.
+
+## World and Event Replication
+
+Tür- und Objektmodule beobachten derzeit Zustände. Der Verbraucherpfad
+enthält keine gemeinsame Freigabe vor dem Auslöser eines Storyevents.
+Die alte Schranke an der bereits gestarteten Kameraperformance bleibt
+ausgeschlossen. Die TDB bestätigt vorgelagerte Director-Order-Anfragen.
+Ihre Rückgabe-, Wiederholungs- und Seiteneffektsemantik ist offen.
+
+Der minimale Versuch umfasst genau den Tankstellen-Ladeneingang. Vor
+einer aktiven Schranke ist nachzuweisen, welcher native Trigger die Order
+erstellt und ob eine Ablehnung vor Seiteneffekten sicher erneut angefragt
+wird. Der Start wird nach Sitzung, Versuch, Ort und Ereignis gebunden.
+Kamera, laufende Cutscene und Ladebildschirm bleiben beim nativen Ablauf.
+
+## Enemy and Combat Replication
+
+Die vorhandene positive HP-Replikation und nichttödliche Trefferstrecke
+gehören zum älteren Referenz-/Checkpoint-Pfad. Beim aktuellen lokalen
+Neustart bleibt enemy_reference leer. Der vorhandene Combat-Transport
+wird dort nicht gestartet. Die lokale Schutzprüfung lehnt einen solchen
+alten Referenzwert ausdrücklich ab. Ein einfaches Aktivieren des alten
+Writers würde die neue Bindung umgehen.
+
+Der erste technische Schritt ist eine eigene aktuelle Weltbindung aus
+derselben gemeinsamen Kampagnenfreigabe für die vorhandenen Beobachter
+und den Transport. Erwartete Reihenfolge sind ein im Abschnitt stabil
+zugeordnetes Gegnerpaar, Host-KI, nachgewiesene Unterdrückung der eigenen
+Gastentscheidungen, native Positions-/Animationsübernahme und anschließend
+Treffer, HP und tatsächlicher nativer Tod. set_ThinkEnable ist vorhanden.
+Ob es laufende BT-Aktionen und Schaden vollständig unterbindet, bleibt E3.
+Null HP allein ist kein bestätigter Tod.
+
+`ebb73f1` ergänzt den vorhandenen Steam-Transport um das getrennte
+Profil `native_local_enemy_observation_v1`. Der Worker startet erst nach der
+gemeinsamen nativen Freigabe. Er prüft lokale Rolle, Lauf, Mitgliedschaft,
+Freigabe, native Epoche, aktuelle Figur, Szene und Bereich vor und nach der
+Erfassung. Die native Kampagnenrevision stammt aus der Steam-Mitgliedschaft,
+nicht aus der Revision der Spielauswahl. Vor dem ersten Autosave ist eine
+leere SaveGUID zulässig, ausschließlich in diesem lokalen Lesepfad. GameGUID
+und Gegner-GUIDs bleiben gültig und nicht leer. Die vorhandenen gespeicherten
+Referenzen behalten ihre strengere SaveGUID-Prüfung.
+
+Der Kanal erhält keine Trefferdateien und keine Schadensfreigaben. Der lokale
+Neustart aktiviert auch nicht mehr nebenher den alten Trefferbeobachter.
+Vorhandene Legacy-Bindungen werden beim Wechsel einmalig bereinigt. Initiale,
+laufende und abschließende Statusdateien entstehen innerhalb desselben
+Combat-Locks. Ein alter Worker kann die Ausgabe des neuen Besitzers nicht
+überschreiben. Ein Ausfall dieses optionalen Kanals entzieht keine gültige
+Kampagnenfreigabe.
+
+Der Host schreibt seine lokale Beobachtung, der Gast die mit seinen aktuellen
+nativen Gegneridentitäten abgeglichene Hostbeobachtung nach
+`reframework/data/re2_coop_local_enemy_observation.json`. `origin` unterscheidet
+`local_host` und `received_host`. `native_authority=false` und `applied=false`
+kennzeichnen den Stand ausdrücklich. Die vorhandene gemeinsame Gastdiagnostik
+überträgt diese neue Datei noch nicht. Der Kanal überträgt Identität, HP und
+native Todesbeobachtungen. Er wendet keine Position, Animation, KI, HP oder
+Todesaktion an und ist keine vollständig synchronisierte Gegnerwelt.
+
+Die zusätzliche Host-Abfrage läuft beim Warten alle 250 ms, entsprechend dem
+vorhandenen Transportintervall und dem 1-Hz-Gegnerpublisher. Der Legacy-Kampfpfad
+behält 50 ms. Das verändert weder Netzempfang noch Verbindungsfristen und
+verlängert keine Lease. Erfassung und Veröffentlichung prüfen weiterhin die
+aktuellen nativen Belege. In E2 waren damit drei statt sechs Abfragen bei
+sechs modellierten Leerlaufzeitpunkten über 500 ms erforderlich. Eine reale
+Frametime- oder CPU-Messung für diesen Worker steht aus.
+
+## Equipment, Lighting and Audio
+
+Die Diagnose des Ausgangsbuilds erreicht beim lokalen Taschenlampenobjekt
+get_OnFlashLight=true, Draw=true und Enabled=true, jedoch Lumen=0.
+Der alte Sender leitet daraus lit=false ab. `74e6f5d` bindet die
+Aktivierungsentscheidung an den nachgewiesenen nativen Schalt-/Sichtbarkeitszustand.
+Lumen bleibt ein eigener Helligkeitsmesswert. Der Empfänger übernimmt
+Eigenschaften eines nachgewiesenen lokalen nativen Lichttemplates.
+Die sichtbare Leuchtwirkung benötigt danach eine eigene Prüfung.
+
+Waffenmodell und Eingabefelder sind bisher nur begrenzt integriert.
+Die native Waffenzustandsfolge, Mündungs-/Nachladeeffekte und rückwirkungsfreie
+Anwendung auf einem Partnercontroller sind offen. Der vorhandene passive
+Audio-Observer beobachtet Wwise-Ereignisse. Die Consumerstrecke besitzt
+bisher keine vollständige Replikation mit eigenem räumlichem Emitter und
+native Lifecycle-Bereinigung. Native Ereignisse müssen pro Sitzung,
+Versuch, Quelle und Sequenz genau einmal angewendet werden. Eine Kopie
+des lokalen Audio-Listeners ist kein geeigneter Partneremitter.
+
+## Umsetzung und Abnahme
+
+Die ersten produktiven Reparaturen betreffen native Bankidentität und
+Lichtaktivierung. Der lokale Welt-/Gegnerpfad erhält einen gesonderten
+Bindungsentwurf und Regressionen am tatsächlichen neuen Spieleinstieg.
+Native Instanziierung, KI-Umschaltung und Storytrigger brauchen vor einer
+Consumerfreigabe isolierte Verhaltensbelege. Diese Evidenzgrenzen werden
+im Paket ausdrücklich ausgewiesen.
+
+Jede Reparatur erhält einen getrennten Commit, ihre ursprüngliche
+Fehlerreproduktion, relevante bestehende Tests und ein unabhängiges Review.
+Das aktuelle Paket bleibt als wiederherstellbarer Referenzstand erhalten.
+Ein neuer Windowsbuild und Paketvergleich folgen erst nach dem Review.
+Ein neuer Known-Good-Eintrag verlangt weiter die gemeinsame Zwei-PC-Abnahme.
+
+Die gemeinsame Python-Suite bestand mit 583 Tests unter Python 3.12.14 und
+prozesslokalem RemoteSigned. Alle 43 Lua-Testdateien bestanden unter Lua 5.4
+über die vorhandene Lupa-Laufzeit. Nach Ergänzung der Pakethinweise bestanden
+zusätzlich die zwölf Paket-/Inspector-Tests. Die unabhängige Schlussprüfung
+umfasste 51 Python-Tests, drei Lua-Dateien sowie zwei zusätzliche Gegenproben
+für mehrdeutige native Empfängerclips. Die endgültigen Paket- und Installations-
+belege werden zusammen mit dem Archivhash in der Abnahme zu PR #183 geführt.
+Diese Testzahlen belegen E2, kein natives Koop-Gameplay.
+
+## Nächster nativer Validierungspunkt
+
+Alle neuen Verhaltensänderungen sind zunächst E2. In diesem Arbeitslauf
+wurde RE2 weder gestartet noch bedient. Bestehende Spielstände wurden nicht
+geändert. Das neue Paket ist kein Nachweis für eine vollständige native
+zweite Spielerinstanz oder eine gemeinsam autorisierte Spielwelt.
+
+Für den nächsten isolierten Versuch verwenden beide PCs dasselbe Paket und
+dieselbe Geschichte. Der synchronisierte Skip bleibt zunächst ausgeschaltet.
+Nach dem vollständig angesehenen Intro führen Host und Gast draußen und
+im Laden dieselbe Folge aus: stehen, gehen, laufen, anhalten, zielen und
+wieder gehen. Jede sichtbare Abweichung mit Rolle und Uhrzeit festhalten.
+Die optionale Sonde liefert Vital, FSM und Clipidentität passend dazu. Native
+Player-/Npc-Zuordnung vor und nach der Eingangsszene vergleichen.
+
+Die Lampe getrennt auf beiden PCs prüfen: eigenes Licht schalten und bewegen,
+danach Partnerlampe beobachten. Modell, Aktivierung, Richtung und tatsächlicher
+Lichtkegel sind vier getrennte Ergebnisse. Aus `lit=true` folgt keine bestätigte
+Beleuchtung. Fehlende Assets oder APIs dürfen die Partnerfigur nicht entfernen.
+
+Die Gegnerprüfung beginnt mit genau einem natürlichen Gegner im Laden.
+Identität und Bereich auf beiden PCs zuordnen, ohne HP oder KI zu verändern.
+Erst nach dieser Zuordnung folgt ein isolierter nativer Versuch für
+ThinkEnable und laufende BehaviorTree-Aktionen. Eine gemeinsame HP-Zahl ohne
+übereinstimmendes Verhalten ist keine erfolgreiche Gegnerreplikation.
+
+Anschließend ist die native Director-Order am Ladeneingang passiv zu erfassen.
+Erst wenn Ablehnung und erneute Anfrage vor sämtlichen Storyseiteneffekten
+belegt sind, darf die gemeinsame Freigabe dort aktiv werden. Eine Sperre in
+bereits laufender Kamera, Cutscene oder Ladeszene bleibt ausgeschlossen.
+
+| Funktion | Aktueller Nachweis | Noch erforderliche Bestätigung |
+|---|---|---|
+| BankType und verifizierte native Clipauswahl | E2 | E3/E4, Wechsel im Tankstellenladen ohne falsche Zustandsanimation |
+| Nativer Blend und Phasenübergang | E2 für eindeutig unterscheidbare Clips; mehrdeutige Rücklesung behält bisherigen Abgleich | Sichtbare Glätte und native Dominanz auf beiden PCs |
+| Taschenlampen-Aktivierung | E2 | E3/E4 für tatsächlichen Lichtkegel und Richtung |
+| Native Register-/Vital-/FSM-Sonde | E2 | E3 mit realen Player-/Actor-Komponenten |
+| Lokale Gegnerbeobachtung und Steam-Kanal | E2, getrenntes Leseprofil | E3/E4 für natürliche Gegneridentitäten und Bereichswechsel; keine native Anwendung |
+| Unabhängiger nativer Spielercontroller | E0, Kandidatenschnittstellen E1 | Isolierte Besitzer-, Kamera-, Eingabe- und Lifecycle-Probe |
+| Gemeinsame Gegner-KI, Position, Treffer und Tod | E0 im nativen lokalen Neustart | Native Gastautorität sicher abgeben und Hostzustand anwenden |
+| Storyfreigabe vor nativem Ereignis | E0, Director-Schnittstellen E1 | Sicherer Retry ohne vorgezogene Seiteneffekte |
+| Native Waffenaktionen, räumliches Audio, Türanwendung | Teilweise Modelle/Beobachter; vollständige Anwendung E0 | Exakte native Ereignisse und Besitzer, Duplikatschutz, E3/E4 |
