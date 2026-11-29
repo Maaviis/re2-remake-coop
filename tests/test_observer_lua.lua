@@ -45,7 +45,9 @@ local function new_observer()
     local manager = {call = function(_, method)
         if method == "get_CurrentPlayerCondition" then
             local function obj(values) return {call=function(_, k) return values[k] end} end
-            local base="natives/stm/SectionRoot/Character/Player/pl1000/pl1010/pl1010"
+            local body=fixture.body_model or 'pl1010'
+            local folder=body:sub(1,4)..'00'
+            local base='natives/stm/SectionRoot/Character/Player/'..folder..'/'..body..'/'..body
             local mesh=obj({getMesh=obj({get_ResourcePath=base..".mesh.2109108288"}),
                             get_Material=obj({get_ResourcePath=base..".mdf2.21"})})
             local head={call=function(_,name)
@@ -394,6 +396,39 @@ local cases = {
         assert(#fixture.written == 2 and fixture.written[2].sequence == 2)
     end},
 }
+
+cases[#cases+1] = {"keeps the host story while publishing each role's actual native survivor", function()
+    -- Native input/physics are not emulated here. This pins the observer contract
+    -- after the new-game driver selects a different local survivor on the guest.
+    for scenario=0,1 do
+        for _,role in ipairs({'H','G'}) do
+            local f=new_observer()
+            local local_character=role=='H' and scenario or 1-scenario
+            f.body_model=local_character==0 and 'pl0010' or 'pl1010'
+            f.native_area={scenario=scenario,map=347,area=0}
+            f.motion={bank=1000,id=160,bank_type=local_character,name='observed_native_'..f.body_model,
+                frame=12,end_frame=48}
+            local id,epoch,attempt,run=('a'):rep(32),('b'):rep(16),('c'):rep(32),('d'):rep(32)
+            f.guard={schema=1,at=100,active=true,protection_active=true,in_title=false,load_phase='scene_loaded',
+                load_error='',policy_id=id,load_request_id=id,guard_run_id='guard',protection={game_pid=123,run_id=run},
+                load_hold={schema=1,scope='prepared_load_native_pause',observed_at=100,phase='released',native_phase='released',
+                    load_request_id=id,pause_id=id,guard_run_id='guard',campaign={session_id='session',game_pid=123,
+                        role=role,revision=7,snapshot_epoch=epoch,attempt_id=attempt,scenario=scenario,
+                        protection_run_id=run,local_player='10',local_scene='20'}}}
+            f.peer={schema=1,at=100,game_pid=123,role=role,revision=7,snapshot_epoch=epoch}
+            sample(f)
+            local pose=f.written[1]
+            assert(pose.available and pose.campaign_attempt_id==attempt and pose.campaign_area.scenario==scenario)
+            assert(pose.body_model==f.body_model and pose.motion.name==f.motion.name
+                and pose.motion.bank_type==local_character,'native survivor identity was inferred from the host story')
+            f.position.x=1;f.motion.frame=24;sample(f)
+            assert(#f.written==2 and f.written[2].position[1]==1 and f.written[2].motion.frame==24,
+                'the alternate survivor stopped publishing movement or native animation phase')
+            f.guard=nil;sample(f)
+            assert(f.written[3].available==false,'native survivor retained an old campaign scope')
+        end
+    end
+end}
 
 local failures = 0
 for _, case in ipairs(cases) do

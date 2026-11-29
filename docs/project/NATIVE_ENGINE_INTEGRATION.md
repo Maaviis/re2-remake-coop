@@ -82,8 +82,10 @@ Storyfiguren desselben Typs. Ordner-Resets sind kein geeigneter Rückweg.
 
 Der nächste native Integrationsschritt ist eine explizite isolierte
 Actor-Prefab-Probe mit diesen Vorher-/Nachher-Belegen. Bis dahin bleibt
-die sichere bestehende Rendererinstanz erhalten. Die vollständige zweite
-native Controllerinstanz ist E0, ihre verfügbaren Schnittstellen sind E1.
+die sichere bestehende Rendererinstanz erhalten. Eine zusätzliche vollständige
+native Remote-Controllerinstanz auf demselben PC ist E0, ihre verfügbaren
+Schnittstellen sind E1. Der eigene native Controller auf dem Gast-PC ist
+davon getrennt; sein Einstieg bei Neues Spiel steht im folgenden Abschnitt.
 
 Die Folgeprüfung zu `c8ba958` bestätigt die zentrale Begrenzung genauer:
 `SurvivorManager.Actors` ist eine `Dictionary<SurvivorType, ActorCondition>`.
@@ -389,7 +391,70 @@ bereits laufender Kamera, Cutscene oder Ladeszene bleibt ausgeschlossen.
 | Tatsächlicher Actor-Slot und aktive/Stash-/Speicherkontexte | E2, passiv und begrenzt | E3 am natürlichen Storyactor; kein Nachweis sicherer zusätzlicher Instanziierung |
 | Lokale Gegnerbeobachtung und Steam-Kanal | E2, getrenntes Leseprofil | E3/E4 für natürliche Gegneridentitäten und Bereichswechsel; keine native Anwendung |
 | Automatische Gastzusammenfassung beim Host | E2, einschließlich Uhrabweichung, Dateisperre und Log-Quittierung | E3/E4 in der gemeinsamen Zeitleiste des neuen Pakets |
-| Unabhängiger nativer Spielercontroller | E0, Kandidatenschnittstellen E1 | Isolierte Besitzer-, Kamera-, Eingabe- und Lifecycle-Probe |
+| Eigener nativer Gastcontroller bei Neues Spiel | E2 für den neuen rollen- und titelgebundenen Einstieg; historische isolierte Auswahlprobe E3 | E3/E4 des neuen Pakets für beide Geschichten, eigene Eingabe/Kamera und Szenenwechsel |
+| Zusätzlicher vollständiger nativer Remote-Controller auf demselben PC | E0, Kandidatenschnittstellen E1 | Isolierte Besitzer-, Kamera-, Eingabe- und Lifecycle-Probe |
 | Gemeinsame Gegner-KI, Position, Treffer und Tod | E0 im nativen lokalen Neustart | Native Gastautorität sicher abgeben und Hostzustand anwenden |
 | Storyfreigabe vor nativem Ereignis | E0, Director-Schnittstellen E1 | Sicherer Retry ohne vorgezogene Seiteneffekte |
 | Native Waffenaktionen, räumliches Audio, Türanwendung | Teilweise Modelle/Beobachter; vollständige Anwendung E0 | Exakte native Ereignisse und Besitzer, Duplikatschutz, E3/E4 |
+
+## Eigener nativer Controller auf dem Gast-PC
+
+Der nächste produktive Eingriff verwendet den bereits vorhandenen
+`new_game.lua`-Treiber. Dessen bisheriger Produktpfad legte Geschichte und
+Schwierigkeit fest, wählte für den Gast aber keine Gegenfigur. Der neue Pfad
+setzt nach `setupNewGame` und den nativen Menüschließanfragen einmalig
+`MainFlowManager.set_LoadSurvivorType`: Leon A bekommt beim Gast Survivor1
+(Claire, PlayerType1000), Claire A Survivor0 (Leon, PlayerType0). Nur eine
+bestätigte lokale Gastrolle darf dies auslösen. Die Hostgeschichte und
+Schwierigkeit bleiben unverändert. Es werden keine Player-Prefabs dupliziert
+und keine Kamera-, Eingabe-, Physik- oder Inventarcontroller ersetzt.
+
+Die Signaturen aller sechs zusätzlichen Methoden und beide Enumabbildungen
+wurden direkt in der installierten TDB70 gelesen. Vor der Mutation und vor
+FINALIZE müssen dieselbe Titelinstanz und ihr vorheriger Zustand bestehen.
+Ein Abbruch vor der Übergabe an RE2 stellt die eigene Auswahl zurück, falls
+dieser Titel noch dem Versuch gehört. Ein Setter, der erst schreibt und dann
+wirft, wird anhand seiner tatsächlichen Rücklesung behandelt.
+
+Native PlayerCondition, registrierter PlayerType, OwnType und vorhandener
+PlayerController werden erst bei der bisherigen vollständigen Weltbeobachtung
+im nativen Starthalt geprüft. Jede Weltbeobachtung, auch unmittelbar vor
+der Freigabe, prüft diese Zuordnung frisch. Es gibt keine neuen Controller-
+Getter im Ladecallback. Fehlende oder vorübergehend falsche Werte liefern
+keinen Weltbeleg; die bestehende Startfrist bleibt maßgeblich. Zwei Abfragen
+im selben nativen Takt sind keine zwei unabhängig bestätigten Fehler. Ein
+zunächst vorgeschlagener Zweifachzähler scheiterte an dieser Regression und
+wurde vor dem Testpaket vollständig entfernt. Keine neue Wartefrist oder
+erzwungene native Erfolgsbestätigung wurde hinzugefügt.
+
+Vorhandene isolierte Primärläufe `consumer-lobby-832f30007be8455385a91e8305bdf81e`
+und `consumer-lobby-5c03f59bda72497ab31a81b19f412fc2` belegen die jeweilige
+native Gegenfigur mit tatsächlichem Controller und kontrollierter Bewegung
+in beiden Geschichten. Diese E3-Belege gehören zum damaligen Auswahlversuch.
+Frühere integrierte Kandidaten blieben auch in UpdateBehavior stehen; deren
+Ursache ist nicht abschließend zugeordnet. Der neue Einstieg ist daher E2
+und kein nachträglicher E3-/E4-Erfolg.
+
+Die unabhängige Anschlussprüfung bestätigt: Der vorhandene Beobachter liest
+den tatsächlichen Body und Clip, während die Kampagnenadresse die Geschichte
+des Hosts behält. Ein zusätzlicher Test führt beide Geschichten mit beiden
+Rollen durch und prüft Bewegung, Animationsphase sowie Widerruf. Der native
+Inventarcodec behält die lokale Survivorbindung. Er ersetzt keine fremden
+Spielstände und lädt kein lebendes Inventar neu.
+
+Offen bleiben echte Gegenfigur-Motion-Banks in der Partnerdarstellung,
+Waffenmodelle außer der VP70 und die erste Ausrüstungsübernahme bei
+unterschiedlichem nativen Slotlayout. Dazu kommen die getrennten nativen
+Gegner-, Kampf- und Interaktionspfade. Dieser Eingriff erklärt diese Bereiche
+nicht als fertig. Der Fortsetzen-/Checkpoint-Pfad von PR #190/#182 wird nicht
+verändert. [Konkrete native und Zwei-PC-Abnahme](../testing/NATIVE_GUEST_CONTROLLER.md).
+
+Die Implementierung und die Prüfung der historischen nativen Belege erfolgten
+mit `gpt-6.2-astra/high`. `gpt-6.1-sol/medium` prüfte vorhandene Gameplay-
+Anschlüsse lesend. Das unabhängige Review durch `gpt-6.2-sol/high` identifizierte
+die Titel-Revalidierung, veraltete Controllerbelege und den Same-Tick-Zähler;
+die endgültige Fassung enthält für das E2-Testpaket keinen verbleibenden
+blockierenden Codebefund. Neue RE2- und Zwei-PC-Läufe stehen aus.
+
+Die vollständige Quellsuite bestand mit 603 Python-Fällen und 43 Lua-Dateien.
+Diese Ergebnisse sind automatisierte Prüfungen, keine neue native Abnahme.
