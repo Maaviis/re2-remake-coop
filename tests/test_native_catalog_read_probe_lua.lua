@@ -112,6 +112,21 @@ for _,present in ipairs({true,false}) do
     local finished_at=result.at;f:step(110);assert(f.files.native_catalog_read_probe.at==finished_at,'terminal receipt renewed without checks')
 end
 do
+    local f=fixture(true);f.pending=true
+    local result=f:step(100)
+    assert(f.requests==0 and result.native_catalog_pending==true and result.native_catalog_accessible==true
+        and result.waiting_reason=='native_catalog_update_pending','native pending gate is not diagnosed')
+end
+do
+    local f=fixture(true);f.observer.reads.pending=24
+    local result=f:step(100)
+    assert(f.requests==0 and result.native_catalog_pending==false and result.observer_read_pending==24
+        and result.waiting_reason=='observer_read_requests_pending','observer pending gate is not diagnosed')
+    result=f:step(101,true)
+    assert(result.waiting_reason=='observer_read_requests_pending' and f.requests==0,'duplicate sample concealed pending gate')
+    f.observer.reads.pending=0;f:step(102);f:step(104);assert(f.requests==1,'cleared pending gate lost quiet interval')
+end
+do
     local f=fixture(true);f:step(100)
     f.observer.read_calls[1]=1;f:step(102);assert(f.requests==0,'sync reads did not reset quiet interval')
     f:step(104);assert(f.requests==1)

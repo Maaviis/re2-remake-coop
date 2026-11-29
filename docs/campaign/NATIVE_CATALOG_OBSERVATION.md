@@ -95,6 +95,12 @@ Synchrone Read-Zähler zählen zur Ruheprüfung, auch wenn keine Read-Trace-Sequ
 entsteht. Ein Schutz-, Quellen-, Konfigurations- oder Kontextverlust nach dem
 Aufruf beendet den Versuch; er löst keine Wiederholung aus.
 
+Der Bericht trennt `native_catalog_pending`, `native_catalog_accessible` und
+`observer_read_pending`. `waiting_reason` benennt die native ausstehende
+Kataloganfrage oder ausstehende Beobachter-Leseanfragen auch bei einem
+unveränderten Beobachtersample. Die bestehenden Sperrbedingungen bleiben dabei
+erhalten; diese Angaben dienen der Bestimmung des ersten blockierenden Schritts.
+
 Nach Ende einer ausstehenden Kataloganfrage wird die erwartete Slotreferenz
 an getrennten Zeitpunkten bestätigt. Eine zwischendurch erneut ausstehende
 Anfrage oder nicht verfügbare Tabelle verwirft vorherige Vergleichsproben,

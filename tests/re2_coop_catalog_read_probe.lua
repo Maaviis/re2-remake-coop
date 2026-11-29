@@ -165,11 +165,22 @@ local function tick()
     local updating=pending:call(nil)
     assert(type(updating)=='boolean','invalid_catalog_pending')
     local accessible=manager:call('get_IsEnableAccessSaveFileDetailTbl')
+    output.native_catalog_pending=updating
+    output.native_catalog_accessible=accessible
+    output.observer_read_pending=observed.reads.pending
+    output.observer_sample=observed.sample
     if requested then
         output.pending_true_observed=output.pending_true_observed or updating
         if updating or accessible~=true then previous=nil;completed=nil end
     end
-    if not requested and updating then quiet_at=nil;quiet_key=nil;publish(now);return end
+    if not requested and updating then
+        output.waiting_reason='native_catalog_update_pending'
+        quiet_at=nil;quiet_key=nil;publish(now);return
+    end
+    if not requested and observed.reads.pending~=0 then
+        output.waiting_reason='observer_read_requests_pending'
+        quiet_at=nil;quiet_key=nil;publish(now);return
+    end
     if last_sample then
         assert(observed.sample>=last_sample and observed.tick_ms>=last_tick,'observer_sample_rollback')
         assert(monotonic(last_observation,observed),'observer_counter_rollback')
@@ -177,9 +188,9 @@ local function tick()
     end
     last_sample,last_tick,last_observation=observed.sample,observed.tick_ms,observed
     if not requested then
-        if observed.reads.pending~=0 then quiet_at=nil;quiet_key=nil;publish(now);return end
         if quiet_key~=key or not quiet_at then quiet_key,quiet_at=key,observed.tick_ms end
         phase='waiting_for_quiet_catalog'
+        output.waiting_reason='awaiting_quiet_storage_window'
         if observed.tick_ms-quiet_at>=2000 then
             baseline,requested,identity=observed,now,current_identity
             output.before=baseline
@@ -189,6 +200,7 @@ local function tick()
             assert(same(read('native_catalog_probe_attempt.json'),marker),'probe_attempt_marker_not_retained')
             output.catalog_requests=1
             output.pending_true_observed=false
+            output.waiting_reason=nil
             phase='refreshing'
             update:call(nil,0)
         end
