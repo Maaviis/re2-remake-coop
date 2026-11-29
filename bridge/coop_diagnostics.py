@@ -9,6 +9,9 @@ import unicodedata
 from pathlib import Path
 
 from protocol import v1
+from load_witness import MAX_AGE, _unique_object
+from observer import valid_campaign_area
+from enemy_live import validate_live_view
 
 
 ENGINE_LINE = re.compile(
@@ -57,6 +60,15 @@ def iso(stamp):
     return datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat(timespec="milliseconds")
 
 
+def _diagnostic_file(path, limit):
+    # Optional telemetry must never retry/sleep on the gameplay bridge thread.
+    with path.open('rb') as stream:
+        payload = stream.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError('diagnostic exceeds byte limit')
+    return json.loads(payload, object_pairs_hook=_unique_object)
+
+
 class SessionDiagnostics:
     def __init__(self, data, pid, role, build):
         self.data, self.pid, self.role = data, pid, role
@@ -78,6 +90,8 @@ class SessionDiagnostics:
         self.batch = self.received = self.lost = 0
         self.poll_at = self.send_at = self.receive_at = 0
         self.last_status = self.last_selection = self.last_loss = self.last_release = None
+        self.last_enemy = None
+        self.enemy_cursor = None
         self.receipt_stamps = {}
         self.opened = time.time()
         self.offset = self.file_id = None
@@ -199,6 +213,7 @@ class SessionDiagnostics:
 
     def _changes(self, status):
         self._engine_changes()
+        self._enemy_changes(status)
         if isinstance(status, dict):
             state = (symbol(status.get("steam_lobby")), symbol(status.get("guest_preparation")),
                      status.get("direct_campaign_prepared") is True, status.get("new_game_supported") is True,
@@ -244,6 +259,100 @@ class SessionDiagnostics:
                     if (stamp, detail) not in previous:
                         self.note("RELEASE", detail, stamp * 1000)
                 self.last_release = marker
+
+    def _enemy_changes(self, status):
+        """Project bounded observation facts, never native identities or free text."""
+        if not isinstance(status, dict):
+            return
+        lobby = status.get('lobby')
+        if not isinstance(lobby, dict) or lobby.get('session_id') != self.scope[0]:
+            return
+        data = lobby.get('data')
+        check = data.get('load_check') if isinstance(data, dict) else None
+        attempt = check.get('attempt_id') if isinstance(check, dict) else None
+        if not isinstance(attempt, str) or not v1.REQUEST_ID.fullmatch(attempt):
+            return
+        try:
+            release = _diagnostic_file(self.data / 're2_coop_campaign_release_status.json', 65536)
+            value = _diagnostic_file(self.data / 're2_coop_local_enemy_observation.json', 262144)
+        except (OSError, ValueError, RecursionError):
+            return
+        if not isinstance(release, dict) or not isinstance(value, dict):
+            return
+        now = time.time()
+        fresh = lambda stamp: type(stamp) is int and 0 <= now - stamp <= MAX_AGE
+        request = release.get('load_request_id')
+        receipt = value.get('release')
+        origin = 'local_host' if self.role == 'H' else 'received_host'
+        if (type(value.get('schema')) is not int or value['schema'] != 1
+                or value.get('source') != 'steam_enemy_observation'
+                or value.get('profile') != 'native_local_enemy_observation_v1'
+                or value.get('game_pid') != self.pid or value.get('role') != self.role
+                or value.get('origin') != origin or value.get('session_id') != self.scope[0]
+                or value.get('attempt_id') != attempt or release.get('attempt_id') != attempt
+                or type(release.get('schema')) is not int or release['schema'] != 1
+                or release.get('game_pid') != self.pid or release.get('role') != self.role
+                or not isinstance(request, str) or not v1.REQUEST_ID.fullmatch(request)
+                or not isinstance(receipt, dict) or receipt.get('load_request_id') != request
+                or receipt.get('game_pid') != self.pid
+                or type(value.get('sequence')) is not int or value['sequence'] < 1
+                or not fresh(value.get('received_at')) or value['received_at'] + 1 < self.opened
+                or value.get('native_authority') is not False or value.get('applied') is not False):
+            return
+        transitions = release.get('transitions')
+        # The real producer records paired before starting the observation worker;
+        # peer_release_received may follow. Healthy periodic paired calls preserve
+        # that anchor in the bounded history without requiring a terminal phase.
+        if (not isinstance(transitions, list) or not 1 <= len(transitions) <= 16
+                or not any(isinstance(row, dict) and row.get('phase') == 'paired'
+                           and type(row.get('at')) is int and 0 < row['at'] <= value['received_at']
+                           for row in transitions)):
+            return
+        view = value.get('view')
+        if (not isinstance(view, dict) or type(view.get('schema')) is not int or view['schema'] != 1
+                or view.get('scope') != 'active_enemy_controller_observations'
+                or type(view.get('available')) is not bool or type(view.get('continuous')) is not bool):
+            return
+        available, reason = view['available'], view.get('reason')
+        enemies, deaths = view.get('enemies'), view.get('death_observations', {})
+        if (not isinstance(enemies, dict) or len(enemies) > 512
+                or not isinstance(deaths, dict) or len(deaths) > 512):
+            return
+        area = view.get('campaign_area')
+        if available:
+            try:
+                validate_live_view({key: view[key] for key in (
+                    'schema', 'scope', 'available', 'reason', 'continuous', 'observer_sequence',
+                    'observed_at', 'enemies', 'campaign_area', 'death_observations') if key in view})
+            except (ValueError, KeyError, TypeError):
+                return
+            # Guest source stamps belong to the host's unsynchronized wall clock.
+            # Its local receipt is published only after the guarded reader check.
+            if (reason != 'ok' or (self.role == 'H' and not fresh(view.get('observed_at')))
+                    or not valid_campaign_area(area)
+                    or type(view.get('observer_sequence')) is not int or view['observer_sequence'] < 1):
+                return
+            area = '%s/%s/%s' % (area['scenario'], area['map'], area['area'])
+        else:
+            if (reason not in ('starting', 'source_unavailable', 'local_source_unavailable',
+                    'campaign_area_mismatch', 'checkpoint_changed', 'stopped', 'stream_interrupted')
+                    or view['continuous'] or enemies or deaths or area is not None or view.get('observed_at') is not None
+                    or view.get('observer_sequence') is not None):
+                return
+            area = 'unknown'
+        cursor = (attempt, request, value['sequence'], value['received_at'])
+        if (self.enemy_cursor and self.enemy_cursor[:2] == cursor[:2]
+                and (cursor[2] <= self.enemy_cursor[2] or cursor[3] < self.enemy_cursor[3])):
+            return
+        self.enemy_cursor = cursor
+        source_age = 'fresh' if available and self.role == 'H' else 'unknown'
+        detail = (f'observation_only origin={origin} available={str(available).lower()} reason={reason} '
+                  f'source_age={source_age} '
+                  f'enemies={len(enemies)} deaths={len(deaths)} area={area} native_authority=false applied=false')
+        marker = (attempt, request, detail)
+        if marker != self.last_enemy:
+            self.last_enemy = marker
+            self.note('ENEMY_OBSERVATION', detail, value['received_at'] * 1000)
 
     def tick(self, transport, scope, status, message, now):
         self.bind(scope)

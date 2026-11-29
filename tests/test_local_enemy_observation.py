@@ -69,6 +69,7 @@ class LocalEnemyObservationTests(unittest.TestCase):
         output = ObservationFile(self.data, self.policy, self.receipt)
         output.publish(view, self.feed)
         stored = json.loads(output.path.read_text())
+        self.assertEqual((stored['game_pid'], stored['role']), (42, 'G'))
         self.assertFalse(stored['native_authority'])
         self.assertFalse(stored['applied'])
         self.assertNotIn('load', stored)

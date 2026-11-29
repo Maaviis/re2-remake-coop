@@ -133,6 +133,7 @@ class ObservationFile:
         self.path = Path(data)/'re2_coop_local_enemy_observation.json'
         self.attempt = policy['lobby_load']['attempt_id']
         self.session = policy['lobby_load']['session_id']
+        self.pid, self.role = policy['lobby_load']['game_pid'], policy['lobby_load']['role']
         self.origin = 'local_host' if policy['lobby_load']['role'] == 'H' else 'received_host'
         self.release = dict(receipt)
         self.sequence = 0
@@ -154,6 +155,7 @@ class ObservationFile:
         self.sequence += 1
         try:
             write_json(self.path, {'schema': 1, 'source': 'steam_enemy_observation', 'profile': PROFILE,
+                                  'game_pid': self.pid, 'role': self.role,
                                   'origin': self.origin,
                                   'session_id': self.session, 'attempt_id': self.attempt,
                                   'release': self.release, 'sequence': self.sequence, 'received_at': now,
