@@ -296,6 +296,59 @@ Actor-Belegung vor der Reparatur durch scheiternde Gegenproben festgehalten.
 Eine zusätzliche Gegenprobe bestätigte 40 Prefab- plus 24 Kontexteinträge
 innerhalb des gemeinsamen 64er-Limits. Der Spieltest ist weiterhin offen.
 
+## Fehler beim ersten Paketvergleich und gezielte Lobbykorrektur
+
+Der unveröffentlichte Zwischenkandidat `a88f4e8` bestand zunächst die
+Quellsuite, scheiterte aber im entpackten Paket mit Python 3.13 an
+`test_connected_bridges_stage_new_game_without_a_save_profile`. Der Host
+meldete `bridge_io_error` vor `prepared_start`. Diese erste Störung enthielt
+keine Exception-Detailspur und bleibt in ihrer konkreten Fehlernummer offen.
+Das Paket wurde daraufhin weder ausgegeben noch installiert.
+
+Die anschließende Gegenprobe fand Dateikollisionen auch im bisherigen
+`c8ba958`. Ein tatsächlich offenes Windows-Lesehandle ohne Delete-Sharing
+auf der Host-Lobbydatei reproduzierte in beiden Ständen denselben Abbruch.
+Der atomare `os.replace` scheiterte mit Winerror 5 in `LobbyFiles.publish`.
+Ein Fehler der Statusveröffentlichung gelangte in den allgemeinen
+Bridge-I/O-Disconnect und setzte die Bereitschaft trotz intaktem simulierten
+Transport zurück. Die bestehenden fünf Dateiversuche blieben erfolglos.
+Diese konkrete Ursache ist reproduziert; die uninstrumentierte Erststörung
+wird dadurch nicht nachträglich als eindeutig zugeordnet ausgegeben.
+
+`f57c4a6` trennt diesen eng begrenzten Veröffentlichungsfehler vom
+Verbindungszustand. Unter bereits bestätigter unveränderter Bindung bleibt
+der letzte erfolgreich geschriebene Status erhalten. Ein neuer Start wird
+erst mit tatsächlicher Veröffentlichung sichtbar. Der nächste reguläre
+Takt versucht den aktuellen Zustand erneut. Fristen und Retrybudgets werden
+nicht erhöht. Ein Ausfall erzeugt einmalig eine bereinigte Diagnose.
+
+Die Schnittstelle `LobbyFiles.publish(..., defer_snapshot_errors=False)`
+bleibt standardmäßig strikt. Nur normale Aktualisierungen im vorhandenen
+Bridge-Loop setzen die Option. Bootstrap, Veröffentlichung der neuen
+Transport-Epoche, Widerruf, bereits veröffentlichte Startrechte, Bindungs-
+und Rollenwechsel sowie Checkpoint-Freigaben behalten ihre Fehlerbehandlung.
+Ein bereits vorbereiteter nativer Start kann nach Entfernen von
+`prepared_start` noch den passenden `starting`-Zustand auswerten. Deshalb
+bleibt auch dessen Abbruch oder Änderung strikt. Ein gesperrtes altes
+Dokument kann nicht augenblicklich physisch entzogen werden; seine bisherige
+Lease wird nicht verlängert.
+
+Der persistierte Windows-Regressionstest
+`test_first_host_start_survives_a_locked_lobby_status_file` verwendet das
+echte Lesehandle und die ursprüngliche Zehn-Sekunden-Grenze. Er scheiterte
+gegen den alten entpackten Code und bestand gegen den reparierten Code
+mit derselben eingebetteten Python-3.13-Laufzeit. Nach Schließen des Handles
+wird derselbe Versuch veröffentlicht, beide simulierten Peers melden keinen
+Verbindungsverlust. Dies ist E2 mit simuliertem Steam und RE2.
+
+Die erneute Quellsuite bestand mit 602 Fällen vor Ergänzung dieses letzten
+Windows-Integrationstests. Anschließend bestanden alle 23 Lobby-/lokalen
+Startfälle einschließlich des neuen Tests. Der unabhängige Review der
+nativen Zulassungsgrenzen erfolgte mit `gpt-6.2-astra/high`, die Windows-
+Differenzprüfung mit `gpt-6.2-sol/high`, die Implementierung mit
+`gpt-6.1-sol/medium`. Ein längerer Dateiausfall kann weiter zu häufigeren
+identischen Lobbyübertragungen führen. Echte Spiel- und Zwei-PC-Tests stehen aus.
+
 ## Nächster nativer Validierungspunkt
 
 Alle neuen Verhaltensänderungen sind zunächst E2. In diesem Arbeitslauf
