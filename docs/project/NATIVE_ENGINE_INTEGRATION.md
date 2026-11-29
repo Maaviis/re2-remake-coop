@@ -573,3 +573,36 @@ Bankkopien und unabhängige Gegenproben, `gpt-6.1-sol/medium` für den
 Python-Vertrag, `gpt-6.2-sol/high` für die unabhängigen Transaktionsprüfungen
 und deren gezielte Korrektur. Der Koordinator verband Quelle, tatsächlichen
 Lua-Verbraucher und Avatar und prüfte den Gesamtpfad.
+
+## Korrektur: Unsichtbarkeit im realen Lauf von 4621320
+
+Die aus dem bereits laufenden Spiel passiv gelesenen Host-/Gastdaten zeigten
+denselben Startversuch und nativen Bereich (Leon A, Karte 347, Bereich 0)
+sowie eine bestätigte gemeinsame Freigabe. Der Partner war nur etwa 2,7 Meter
+entfernt. Gleichzeitig wiederholte der Renderer `motion_list_unavailable`
+und baute die unsichtbare Figur nach seinem bisherigen Startfenster neu auf.
+Diese Beobachtung belegt den Renderblocker; gleiche Bereichsnummern beweisen
+keine vollständige Gleichheit sämtlicher Story- und Weltflags.
+
+Die unabhängige Untersuchung der tatsächlich installierten EXE bestätigte
+einen Fehler im neuen Listenimport: `DynamicMotionBank.get_MotionList`
+erzeugt bei erfolgreicher Rückgabe ein neues verwaltetes Holder-Objekt für
+die gespeicherte Ressource. Der vorherige Adressvergleich mit dem ursprünglich
+übergebenen Holder muss deshalb scheitern. Die Holder sind Referenztypen;
+die zuerst erwogene Value-Type-Erklärung war falsch. Ihr nativer
+Gleichheitsvergleich verwendet den Ressourcenpfad. Der DynamicMotionBank-
+Slot selbst liefert hingegen den gespeicherten Bankzeiger zurück.
+
+Die Korrektur vergleicht die tatsächlichen kanonischen Ressourcenpfade des
+erzeugten und des gespeicherten Holders mit der angeforderten Liste. Eine
+andere Ressource bleibt ungültig. Instanzbesitz des Bankslots, typisierte
+Konfiguration, Rollback sowie Clip-/Node-/Phasen-/Ressourcenprüfung vor
+Wiedergabebestätigung bleiben erhalten. Die Regression scheiterte mit dem
+unveränderten `4621320` und besteht mit der Korrektur.
+
+Dies war eine Regression des vorherigen Änderungssatzes. Sie wurde nicht
+durch einen fremden Spielzustand oder fehlende Gastdateien erklärt. Der
+[maschinenlesbare Nachweis](../../validation/native-motion-holder-readback-2026-11-29.json)
+enthält EXE-Hash, relevante native RVAs und die Evidenzgrenzen. Fix E2;
+Sichtbarkeit des neuen Pakets in RE2 und auf zwei PCs bleibt offen. Der Agent
+hat RE2 weder gestartet noch bedient oder laufende Moddateien ersetzt.

@@ -64,6 +64,11 @@ local function fixture()
             assert(owner=='via.motion.DynamicMotionBank');f.allocations=f.allocations+1
             local obj=object(100+f.allocations,function(self,name,value)
                 if name=='.ctor()' then self.initialized=true;return end
+                if name=='get_MotionList' and self.MotionList and f.clone_holder then
+                    local value=self.MotionList
+                    return {get_address=function() return 9000 end,call=function(_,method)
+                        assert(method=='get_ResourcePath');return f.wrong_readback_path or value.path end}
+                end
                 if name:match('^get_') then return self[name:sub(5)] end
                 assert(self.initialized and name:match('^set_'))
                 if name==f.ignore_bank_setter then return end
@@ -78,7 +83,8 @@ local function fixture()
             if f.missing_resource then return nil end
             return {create_holder_global=function(_,holder)
                 assert(holder=='via.motion.MotionListResourceHolder')
-                return {path=value,get_address=function() return 200+f.resource_calls end}
+                return {path=value,get_address=function() return 200+f.resource_calls end,
+                    call=function(_,method) assert(method=='get_ResourcePath');return value end}
             end}
         end,
     }},{__index=_G})
@@ -127,6 +133,14 @@ end}
 assert(reader:read(f.source,f.selected)==path)
 competing=true
 assert(reader:read(f.source,f.selected)==nil,'same-tick second native bank bypassed unique-resource validation')
+
+f=fixture();f.clone_holder=true
+local equivalent=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(equivalent:load(f.selected),'different native holder for the same resource was rejected as unavailable')
+assert(equivalent:finish(f.selected,false))
+f=fixture();f.clone_holder=true;f.wrong_readback_path=path:gsub('test_guest_run','different_asset')
+equivalent=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(not equivalent:load(f.selected) and f.count==0,'different underlying native asset passed readback')
 
 f=fixture()
 assert(not pcall(f.api.new_list_loader,f.source,f.source,'pl1000'),'local player motion accepted as owned receiver')

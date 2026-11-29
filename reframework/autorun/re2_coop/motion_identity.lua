@@ -156,6 +156,7 @@ function M.new_list_loader(owned,source,character)
     local holder_type='via.motion.MotionListResourceHolder'
     local get_list=checked(dynamic,'get_MotionList',holder_type)
     local set_list=checked(dynamic,'set_MotionList','System.Void',holder_type)
+    local resource_path=checked('via.ResourceHolder','get_ResourcePath','System.String')
     local properties={{'OverwriteBankID','System.Boolean'},{'BankID','System.UInt32'},
         {'OverwriteBankType','System.Boolean'},{'BankType','System.UInt32'},
         {'Priority','System.Int32'},{'Order','System.Int32'}}
@@ -255,7 +256,11 @@ function M.new_list_loader(owned,source,character)
         bank:add_ref()
         ctor:call(bank)
         set_list:call(bank,holder)
-        if not same_object(get_list:call(bank),holder) then return nil end
+        -- Resource holders can be distinct native objects for the same asset.
+        -- Validate the actual stored resource, not the wrapper object's address.
+        local stored=get_list:call(bank)
+        if not stored or canonical_list(resource_path:call(holder))~=selected.list
+            or canonical_list(resource_path:call(stored))~=selected.list then return nil end
         local values={true,selected.bank,true,selected.bank_type,max_priority+1,size}
         for index,property in ipairs(accessors) do
             property.set:call(bank,values[index])

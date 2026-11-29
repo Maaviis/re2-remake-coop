@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "date": "2026-11-29",
+  "candidate_with_regression": "4621320757649b7e814cda9391a4203c21e8eaf1",
+  "game_build": "11636119",
+  "tdb": 70,
+  "executable_sha256": "6caaa815bf9e95f8a841bc81fdf29fec55e836c87bab8a76d55c69bef9ada941",
+  "evidence": {
+    "live_logs_read_only": {
+      "host_build_confirmed": true,
+      "shared_release": "paired",
+      "same_attempt_and_native_area_observed": true,
+      "area": {"scenario": 0, "map": 347, "area": 0},
+      "recurring_renderer_reason": "motion_list_unavailable",
+      "peer_motion_list": "sectionroot/animation/player/pl10/list/cmn/cmn_move.motlist",
+      "full_world_state_equality_proven": false
+    },
+    "static_executable_analysis": {
+      "get_motion_list_wrapper_rva": "0x730d30",
+      "get_motion_list_body_rva": "0x8d9af0",
+      "holder_allocator_rva": "0x1f78010",
+      "holder_initializer_rva": "0x63b050",
+      "set_motion_list_body_rva": "0x8d9c60",
+      "native_resource_holder_equals_rva": "0x88e150",
+      "get_resource_path_body_rva": "0x17a4d0",
+      "dynamic_bank_slot_getter_rva": "0x3308f0",
+      "holder_vm_object_type": "reference",
+      "getter_allocates_a_new_holder_for_the_stored_resource": true,
+      "setter_stores_resource_pointer_not_input_holder": true,
+      "native_holder_equality_compares_resource_paths": true,
+      "bank_slot_getter_returns_stored_bank_pointer": true
+    },
+    "regression": {
+      "test": "tests/test_motion_list_lua.lua",
+      "old_code": "different native holder for the same resource was rejected as unavailable",
+      "new_code": "passes with distinct holder addresses and the same canonical resource path",
+      "different_stored_resource": "rejected before attaching the bank",
+      "bank_property_slot_clip_and_resource_checks": "retained"
+    }
+  },
+  "cause": "The native getter creates a new holder, so comparing its managed object address with the supplied holder always rejects a successful non-null resource readback.",
+  "fix": "Compare canonical native resource paths of both the created holder and the stored readback with the requested stock motion list. Retain bank-instance ownership and subsequent playback verification.",
+  "fixed_behavior_evidence": "E2",
+  "re2_started_by_agent": false,
+  "new_build_native_visibility_verified": false,
+  "two_pc_fix_verified": false,
+  "independent_analysis_and_review": "gpt-6.2-sol/high"
+}
