@@ -56,9 +56,18 @@ def valid_held_equipment(value):
     return True
 
 
+def valid_motion_list(value):
+    return (isinstance(value, str) and len(value) <= 240
+            and re.fullmatch(r"sectionroot/animation/player/(?:pl00|pl10|common)/"
+                             r"(?:[a-z0-9_]+/)*[a-z0-9_]+\.motlist", value) is not None)
+
+
 def valid_motion(motion):
     required = {"bank", "id", "name", "frame", "end_frame"}
-    if not isinstance(motion, dict) or set(motion) not in (required, required | {"bank_type"}):
+    if not isinstance(motion, dict) or set(motion) not in (
+            required, required | {"bank_type"}, required | {"bank_type", "list"}):
+        return False
+    if "list" in motion and not valid_motion_list(motion["list"]):
         return False
     if "bank_type" in motion:
         bank_type = motion["bank_type"]

@@ -7,11 +7,24 @@ local function fixture(scenario, preview)
     local f = {now=100, clock=1, ready=true, drawn=true, created=0, destroyed=0, changes=0, paths={}, banks={},
         parts={}, parts_ready=true, removed_parts=0}
     local resource, joints, dynamic_holder, list_holder = {}, {}, {}, {}
-    local dynamic = {call=function(_, name)
-        if name=='get_MotionBank' then return dynamic_holder end
-        assert(name=='get_MotionList')
-        return list_holder
-    end}
+    local bank_type = {is_a=function(_, definition) return definition==f.bank_definition end}
+    f.bank_settings={
+        {Priority=-3, Order=7, OverwriteBankID=true, BankID=2300,
+            OverwriteBankType=true, BankType=0x80000010, OverwriteBankTypeMaskBit=true, BankTypeMaskBit=0x80000000},
+        {Priority=8, Order=-2, OverwriteBankID=false, BankID=811,
+            OverwriteBankType=true, BankType=4, OverwriteBankTypeMaskBit=false, BankTypeMaskBit=15},
+    }
+    local function source_bank(index)
+        return {get_address=function() return 90+index end, get_type_definition=function() return bank_type end,
+            call=function(_, name)
+            if name=='get_MotionBank' then return dynamic_holder end
+            if name=='get_MotionList' then return list_holder end
+            local field=name:match('^get_(%w+)$')
+            assert(field and f.bank_settings[index][field]~=nil, 'local bank must only be read')
+            return f.bank_settings[index][field]
+        end}
+    end
+    local first_bank, dynamic=source_bank(1),source_bank(2)
     local source = {get_address=function() return 10 end, call=function(_, name, arg)
         if name=='get_MotionBankAsset' then return resource end
         if name=='get_JointMap' then return joints end
@@ -19,6 +32,7 @@ local function fixture(scenario, preview)
         if name=='getDynamicMotionBankCount' then return 2 end
         assert(name=='getDynamicMotionBank(System.Int32)', 'attempted write on the local animation source')
         if arg==1 then return dynamic end
+        if f.two_banks and arg==0 then return first_bank end
     end}
     local player = {get_address=function() return 50 end, call=function(_, name, argument)
         assert(name=='getComponent(System.Type)' and argument=='via.motion.Motion')
@@ -59,8 +73,12 @@ local function fixture(scenario, preview)
             assert(name=='set_BlendRate' or name=='setup()')
         end
     end}
-    local function active_bank(kind) return {call=function(_, name)
+    local function active_bank(kind) return {get_address=function() return 70+(kind & 0xffffffff) end,call=function(_, name)
         if name=='get_BankID' then return 1000 end
+        if name=='get_TargetMotionList' then
+            if f.override_leaf then return {call=function() return f.override_leaf end} end
+            return f.banks[2] and f.banks[2].list or nil
+        end
         assert(name=='get_BankType')
         return kind
     end} end
@@ -68,9 +86,15 @@ local function fixture(scenario, preview)
         if name=='set_JointMap' then assert(a==joints)
         elseif name=='set_TargetBankType' then assert(a==31)
         elseif name=='set_MotionBankAsset' then assert(a==resource)
-        elseif name=='setDynamicMotionBankCount(System.Int32)' then assert(a==2)
+        elseif name=='setDynamicMotionBankCount(System.Int32)' then
+            assert(a==2 or f.enable_list and a>2 and a<=10);f.dynamic_count=a
+            for index in pairs(f.banks) do if index>=a then f.banks[index]=nil end end
+        elseif name=='getDynamicMotionBankCount' then return f.dynamic_count or 2
+        elseif name=='getDynamicMotionBank(System.Int32)' then return f.banks[a]
         elseif name=='setDynamicMotionBank(System.Int32, via.motion.DynamicMotionBank)' then
-            assert(b~=dynamic and b.bank==dynamic_holder and b.list==list_holder)
+            assert(b~=dynamic and b~=first_bank)
+            if a<2 then assert(b.bank==dynamic_holder and b.list==list_holder)
+            else assert(f.enable_list and type(b.list)=='table' and b.list.path:match('%.motlist$')) end
             f.banks[a]=b
         elseif name=='getLayer(System.UInt32)' then return layer
         elseif name=='get_JointsConstructed' then return f.ready
@@ -86,19 +110,29 @@ local function fixture(scenario, preview)
         elseif name=='getActiveMotionBank(System.UInt32)' then
             return active_bank(f.active_bank_types and f.active_bank_types[a+1] or 4)
         elseif name=='getMotionInfo(System.UInt32, System.Int32, System.UInt32, via.motion.MotionInfo)' then
-            assert(f.ready and d.initialized and a==1000 and c==160,
+                assert(f.ready and d.initialized and a==1000 and (c==160 or c==f.extra_motion),
                 'native metadata queried before the owned motion was ready')
             if f.fail_motion_info then error('native motion metadata is not yet readable') end
             d.name=f.variant_names[b]
             d.end_frame=f.variant_end_frames and f.variant_end_frames[b]
             return d.name~=nil
         elseif name=='getMotionInfo(System.UInt32, System.UInt32, via.motion.MotionInfo)' then
-            assert(f.ready and c.initialized and a==1000 and b==160,
+            assert(f.ready and c.initialized and a==1000 and (b==160 or b==f.extra_motion),
                 'native metadata queried before the owned motion was ready')
             c.name=f.variant_names[-1]
             c.end_frame=f.variant_end_frames and f.variant_end_frames[-1]
             return c.name~=nil
-        elseif name=='setupMotionBank()' then f.bank_setups=(f.bank_setups or 0)+1
+        elseif name=='setupMotionBank()' then
+            f.bank_setups=(f.bank_setups or 0)+1
+            assert(not f.list_poisoned,'continued native setup after an unsafe provisional append')
+            if f.banks[2] then
+                if f.replace_list_on_setup then
+                    f.banks[2]={get_address=function() return 999 end};f.list_poisoned=true;return
+                end
+                assert(f.banks[2].OverwriteBankID and f.banks[2].BankID==1000
+                    and f.banks[2].OverwriteBankType and f.banks[2].BankType==5)
+                f.variant_names[5]=f.imported_clip or exact
+            end
         else assert(name=='setLayerCount(System.UInt32)') end
     end}
     local renderer = {call=function(_, name)
@@ -179,6 +213,7 @@ local function fixture(scenario, preview)
             typeof=function(name) return name end,
             find_type_definition=function(kind)
                 local definition=native_motion_type(kind, f.motion_metadata)
+                if kind=='via.motion.DynamicMotionBankBase' then f.bank_definition=definition end
                 if definition then return definition end
                 if kind=='via.motion.InterpolationMode' or kind=='via.motion.InterpolationCurve' then
                     return {get_field=function(_, key)
@@ -221,9 +256,16 @@ local function fixture(scenario, preview)
                 end
                 return false
             end,
-            create_resource=function(_, path)
+            create_resource=function(kind, path)
                 f.paths[#f.paths+1]=path
                 if path==f.missing_resource then return nil end
+                if kind=='via.motion.MotionListResource' then
+                    local address=900+#f.paths
+                    return {create_holder_global=function()
+                        return {get_address=function() return address end,path=path,call=function(_,name)
+                            assert(name=='get_ResourcePath');return path end}
+                    end}
+                end
                 return {create_holder_global=function() return path end}
             end,
             create_instance_global=function(name)
@@ -239,12 +281,22 @@ local function fixture(scenario, preview)
             end,
             create_instance=function(name)
                 assert(name=='via.motion.DynamicMotionBank')
-                return {call=function(self, key, value)
-                    if key=='set_MotionBank' then self.bank=value else
-                        assert(key=='set_MotionList')
-                        self.list=value
-                    end
-                end}
+                if f.alias_source then return dynamic end
+                f.allocated_banks=(f.allocated_banks or 0)+1
+                local address=200+f.allocated_banks
+                return {get_address=function() return address end,
+                    add_ref=function(self) self.retained=true; return self end,
+                    get_type_definition=function() return bank_type end,
+                    call=function(self, key, value)
+                        if key=='.ctor()' then return end
+                        if key=='set_MotionBank' then self.bank=value; return end
+                        if key=='set_MotionList' then self.list=value; return end
+                        if key=='get_MotionList' then return self.list end
+                        local get=key:match('^get_(%w+)$')
+                        if get then return self[get] end
+                        local field=assert(key:match('^set_(%w+)$'), key)
+                        if field~=f.ignored_setting then self[field]=value end
+                    end}
             end,
         },
         os={time=function() return f.now end},
@@ -259,6 +311,129 @@ local function fixture(scenario, preview)
         return f.instance:update(player,f.pose,viewer_role or (preview and 'H' or 'G'))
     end
     return f
+end
+
+do
+    local f=fixture(0)
+    f.two_banks=true
+    f.update()
+    for index, expected in ipairs(f.bank_settings) do
+        local bank=assert(f.banks[index-1], 'both occupied native slots must be copied')
+        for property,value in pairs(expected) do
+            assert(bank[property]==value, 'partner bank lost native '..property..' in slot '..(index-1))
+        end
+        assert(bank.retained, 'owned wrapper must survive across native frames')
+    end
+    assert(f.banks[0]~=f.banks[1], 'two slots must retain independent wrappers')
+end
+
+do
+    local function rejected(f)
+        local visible,reason=f.update()
+        assert(not visible and reason=='motion_banks_unavailable' and f.created==0 and not next(f.banks))
+    end
+    local f=fixture(0)
+    f.motion_metadata={set_Order={params={'System.UInt32'}}}
+    rejected(f)
+    assert(not f.allocated_banks, 'a mismatched native signature must stop before allocating its wrapper')
+    f=fixture(0)
+    f.alias_source=true
+    rejected(f)
+    f=fixture(0)
+    f.ignored_setting='OverwriteBankTypeMaskBit'
+    rejected(f)
+end
+
+for scenario=0,1 do
+    for _,role in ipairs({'H','G'}) do
+        local f=fixture(scenario)
+        f.enable_list=true
+        f.active_bank_types={5};f.variant_names={[5]='local_player_only'}
+        f.pose.motion.bank_type=5
+        local remote_character=role=='H' and 1-scenario or scenario
+        -- Synthetic resources simulate different native Leon/Claire banks.
+        f.pose.motion.list='sectionroot/animation/player/'..(remote_character==0 and 'pl00' or 'pl10')
+            ..'/motion/test_guest_run.motlist'
+        f.update(role)
+        assert(not f.update(role) and f.banks[2] and f.changes==0,
+            'missing peer animation resource was not appended to the owned motion')
+        assert(not f.update(role) and f.changes==1,'resource loading was confused with successful native playback')
+        assert(f.update(role) and f.drawn,'imported peer clip did not pass native played-node readback')
+        f.pose.motion.list=f.pose.motion.list:gsub('test_guest_run','test_other_list')
+        f.pose.observer_sequence=2
+        local visible,reason=f.update(role)
+        assert(visible and reason=='motion_list_unavailable' and f.changes==1 and f.dynamic_count==3,
+            'same-name resource B was acknowledged while committed resource A still played')
+        f.pose.motion.list=f.pose.motion.list:gsub('test_other_list','test_guest_run')
+        f.pose.observer_sequence=3
+        assert(f.update(role) and f.changes==1,'return to committed resource A reloaded or replayed it')
+        f.extra_motion=161;f.pose.motion.id=161;f.pose.motion.name='claire_walk'
+        f.variant_names[5],f.variant_names[-1]=nil,'claire_walk'
+        f.pose.observer_sequence=4
+        local visible,reason=f.update(role)
+        assert(visible and f.changes==1 and f.bank_type==5,
+            'a follow-up clip on a committed list was confirmed using the default bank')
+        local count=#f.paths;f.update(role)
+        assert(#f.paths==count and f.dynamic_count==3,'reloaded a peer resource for every pose')
+    end
+end
+do
+    local f=fixture(0)
+    f.enable_list=true;f.active_bank_types={5};f.variant_names={[5]='local_player_only'}
+    f.pose.motion.bank_type=5
+    f.pose.motion.list='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
+    f.update('H');f.update('H');assert(f.banks[2])
+    f.override_leaf='sectionroot/animation/player/pl10/motion/other_active_resource.motlist'
+    local visible=f.update('H')
+    assert(not visible and f.changes==0,'same-name clip from a different active resource confirmed the peer list')
+end
+do
+    local f=fixture(0)
+    f.enable_list=true;f.active_bank_types={5};f.variant_names={[5]='local_player_only'}
+    f.pose.motion.bank_type=5
+    f.pose.motion.list='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
+    f.update('H');f.update('H');f.update('H')
+    assert(f.changes==1 and not f.drawn)
+    f.override_leaf='sectionroot/animation/player/pl10/motion/replaced_before_commit.motlist'
+    local visible=f.update('H')
+    assert(not visible and not f.banks[2],'late native resource replacement was committed using an old witness')
+end
+do
+    local f=fixture(0)
+    f.enable_list=true;f.replace_list_on_setup=true
+    f.active_bank_types={5};f.variant_names={[5]='local_player_only'}
+    f.pose.motion.bank_type=5
+    f.pose.motion.list='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
+    f.update('H')
+    local visible,reason=f.update('H')
+    assert(not visible and reason=='motion_list_rollback_failed' and f.destroyed==1 and f.changes==0,
+        'continued playback on a native Motion after an unsafe resource append')
+end
+do
+    local f=fixture(0)
+    f.enable_list=true;f.active_bank_types={5};f.variant_names={[5]='local_player_only'}
+    f.pose.motion.bank_type=5
+    f.pose.motion.list='sectionroot/animation/player/pl00/motion/test_wrong_character.motlist'
+    f.update('H');f.update('H')
+    assert(not f.banks[2] and f.changes==0,'a foreign character resource was installed')
+    f.pose.motion.list='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
+    f.imported_clip='different_actual_native_clip';f.clock=2.1
+    f.update('H');f.clock=3.2;f.update('H')
+    assert(not f.banks[2] and f.dynamic_count==2 and f.changes==0 and not f.drawn,
+        'a resource with the wrong native clip remained attached to the partner')
+end
+do
+    local f=fixture(0)
+    f.enable_list=true;f.active_bank_types={5};f.variant_names={[5]='local_player_only'}
+    f.pose.motion.bank_type=5
+    f.pose.motion.list='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
+    f.update('H');f.update('H');assert(f.banks[2] and f.changes==0)
+    f.variant_names[5],f.variant_names[-1]=nil,exact
+    f.update('H')
+    assert(f.changes==0,'a default-bank fallback confirmed a provisional typed motion list')
+    f.now,f.clock=106,7
+    f.update('H')
+    assert(not f.banks[2] and f.dynamic_count==2,'pending list outlived the original avatar readiness deadline')
 end
 
 do

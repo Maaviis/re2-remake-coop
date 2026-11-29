@@ -86,7 +86,7 @@ local function read_marker()
     local motion
     local candidate = data.pose.motion
     if avatar and data.pose.campaign_attempt_id and avatar_module.valid_motion(candidate) then
-        motion = {bank=candidate.bank, id=candidate.id, name=candidate.name, bank_type=candidate.bank_type,
+        motion = {bank=candidate.bank, id=candidate.id, name=candidate.name, bank_type=candidate.bank_type,list=candidate.list,
             frame=candidate.frame, end_frame=candidate.end_frame}
     end
     return {
@@ -201,7 +201,7 @@ end
 
 local function same_motion(a, b)
     if not a or not b then return a == b end
-    return a.bank == b.bank and a.id == b.id and a.name == b.name and a.bank_type == b.bank_type
+    return a.bank == b.bank and a.id == b.id and a.name == b.name and a.bank_type == b.bank_type and a.list==b.list
         and a.frame == b.frame and a.end_frame == b.end_frame
 end
 

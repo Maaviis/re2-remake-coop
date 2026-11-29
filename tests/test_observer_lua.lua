@@ -32,7 +32,18 @@ local function new_observer()
             get_Frame = "frame", get_EndFrame = "end_frame"}
         return fixture.motion[assert(fields[method])]
     end}
-    local motion_component = {call = function(_, method)
+    local source_bank={get_address=function() return 88 end,call=function(_,name)
+        if name=='get_BankID' then return fixture.motion.bank end
+        if name=='get_BankType' then return fixture.motion.bank_type end
+        assert(name=='get_TargetMotionList')
+        return {call=function(_,field) assert(field=='get_ResourcePath');return fixture.motion_list end}
+    end}
+    local motion_component = {get_address=function() return 89 end,call = function(_, method,a,b,c,info)
+        if method=='getActiveMotionBankCount' then return fixture.motion_list and 1 or 0 end
+        if method=='getActiveMotionBank(System.UInt32)' then assert(a==0);return source_bank end
+        if method=='getMotionInfo(System.UInt32, System.Int32, System.UInt32, via.motion.MotionInfo)' then
+            info.name=fixture.motion.name;return true
+        end
         if method == "getLayerCount" then return 1 end
         assert(method == "getLayer(System.UInt32)")
         return layer
@@ -86,6 +97,14 @@ local function new_observer()
         sdk = {
             get_tdb_version = function() return 70 end,
             typeof = function(name) return name end,
+            create_instance_global=function(name)
+                assert(name=='via.motion.MotionInfo')
+                return {call=function(self,method)
+                    if method=='.ctor()' then return end
+                    if method=='get_MotionName' then return self.name end
+                    assert(method=='get_MotionEndFrame');return fixture.motion.end_frame
+                end}
+            end,
             get_native_singleton = function(name)
                 assert(name == "via.SceneManager")
                 return {}
@@ -408,6 +427,10 @@ cases[#cases+1] = {"keeps the host story while publishing each role's actual nat
             f.native_area={scenario=scenario,map=347,area=0}
             f.motion={bank=1000,id=160,bank_type=local_character,name='observed_native_'..f.body_model,
                 frame=12,end_frame=48}
+            -- Synthetic source resource proves forwarding; no installed path claim.
+            local motion_list='sectionroot/animation/player/'..(local_character==0 and 'pl00' or 'pl10')
+                ..'/motion/test_guest_run.motlist'
+            f.motion_list='natives/stm/'..motion_list..'.99'
             local id,epoch,attempt,run=('a'):rep(32),('b'):rep(16),('c'):rep(32),('d'):rep(32)
             f.guard={schema=1,at=100,active=true,protection_active=true,in_title=false,load_phase='scene_loaded',
                 load_error='',policy_id=id,load_request_id=id,guard_run_id='guard',protection={game_pid=123,run_id=run},
@@ -421,11 +444,16 @@ cases[#cases+1] = {"keeps the host story while publishing each role's actual nat
             assert(pose.available and pose.campaign_attempt_id==attempt and pose.campaign_area.scenario==scenario)
             assert(pose.body_model==f.body_model and pose.motion.name==f.motion.name
                 and pose.motion.bank_type==local_character,'native survivor identity was inferred from the host story')
+            assert(pose.motion.list==motion_list,'actual native source list was not forwarded')
+            f.motion_list=f.motion_list:gsub('test_guest_run','test_guest_walk')
+            sample(f)
+            assert(#f.written==2 and f.written[2].motion.list==motion_list:gsub('test_guest_run','test_guest_walk'),
+                'resource-only native replacement was cached or suppressed with a stationary pose')
             f.position.x=1;f.motion.frame=24;sample(f)
-            assert(#f.written==2 and f.written[2].position[1]==1 and f.written[2].motion.frame==24,
+            assert(#f.written==3 and f.written[3].position[1]==1 and f.written[3].motion.frame==24,
                 'the alternate survivor stopped publishing movement or native animation phase')
             f.guard=nil;sample(f)
-            assert(f.written[3].available==false,'native survivor retained an old campaign scope')
+            assert(f.written[4].available==false,'native survivor retained an old campaign scope')
         end
     end
 end}

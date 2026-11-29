@@ -28,13 +28,14 @@ end
 function M.valid_motion(value)
     return type(value) == "table" and uint32(value.bank) and uint32(value.id)
         and (value.bank_type == nil or uint32(value.bank_type))
+        and (value.list == nil or value.bank_type~=nil and motion_identity.valid_list(value.list))
         and type(value.name) == "string" and #value.name <= 128 and value.name:match("^[%w_%-]+$") ~= nil
         and finite(value.frame) and finite(value.end_frame) and value.end_frame > 0
         and value.frame >= 0 and value.frame <= value.end_frame
 end
 
 local function same_clip(a, b)
-    return a and a.bank == b.bank and a.id == b.id and a.name == b.name and a.bank_type == b.bank_type
+    return a and a.bank == b.bank and a.id == b.id and a.name == b.name and a.bank_type == b.bank_type and a.list==b.list
 end
 
 local function holder(kind, path)
@@ -54,6 +55,50 @@ local function instance(name)
     return object
 end
 
+local bank_properties = {
+    {"Priority", "System.Int32"}, {"Order", "System.Int32"},
+    {"OverwriteBankID", "System.Boolean"}, {"BankID", "System.UInt32"},
+    {"OverwriteBankType", "System.Boolean"}, {"BankType", "System.UInt32"},
+    {"OverwriteBankTypeMaskBit", "System.Boolean"}, {"BankTypeMaskBit", "System.UInt32"},
+}
+local bank_accessors
+
+local function bank_method(definition, name, result, parameter)
+    local method = assert(definition:get_method(name))
+    local params = method:get_param_types()
+    assert(not method:is_static() and method:get_return_type():get_full_name() == result)
+    assert(#params == (parameter and 1 or 0) and (not parameter or params[1]:get_full_name() == parameter))
+    return method
+end
+
+local function copy_dynamic_bank(source, bank, list)
+    if not bank_accessors then
+        local base = assert(sdk.find_type_definition("via.motion.DynamicMotionBankBase"))
+        local bound = {base=base, ctor=bank_method(sdk.find_type_definition(bank_name), ".ctor()", "System.Void")}
+        for index, property in ipairs(bank_properties) do
+            bound[index] = {
+                get=bank_method(base, "get_" .. property[1], property[2]),
+                set=bank_method(base, "set_" .. property[1], "System.Void", property[2]),
+            }
+        end
+        bank_accessors = bound
+    end
+    assert(source:get_type_definition():is_a(bank_accessors.base))
+    local owned = assert(sdk.create_instance(bank_name))
+    assert(owned:get_type_definition():is_a(bank_accessors.base) and owned:get_address() ~= source:get_address())
+    owned:add_ref()
+    bank_accessors.ctor:call(owned)
+    if bank then owned:call("set_MotionBank", bank) end
+    if list then owned:call("set_MotionList", list) end
+    for _, field in ipairs(bank_accessors) do
+        local value = field.get:call(source)
+        assert(value ~= nil)
+        field.set:call(owned, value)
+        assert(field.get:call(owned) == value)
+    end
+    return owned
+end
+
 local function copy_banks(source)
     local common = source:call("get_MotionBankAsset")
     local joints = source:call("get_JointMap")
@@ -68,9 +113,8 @@ local function copy_banks(source)
         if source_bank then
             local bank, list = source_bank:call("get_MotionBank"), source_bank:call("get_MotionList")
             if bank or list then
-                local owned = instance(bank_name)
-                if bank then owned:call("set_MotionBank", bank) end
-                if list then owned:call("set_MotionList", list) end
+                local copied, owned = pcall(copy_dynamic_bank, source_bank, bank, list)
+                if not copied then return nil end
                 banks[index] = {object=owned, bank=bank, list=list}
             end
         end
@@ -261,7 +305,8 @@ local function verified_bank_types(state, selected)
     state.motion_lookup = state.motion_lookup or motion_identity.new_lookup()
     local motion = state.motion
     local function resolve_clip(kind)
-        return motion_identity.read_clip(state.motion_lookup, motion, selected.bank, selected.id, kind)
+        return motion_identity.read_clip(state.motion_lookup, motion, selected.bank, selected.id, kind,
+            selected.bank_type==0xffffffff and kind==-1)
     end
 
     -- Query the native metadata before changing a live layer. The same IDs can
@@ -373,7 +418,7 @@ function M.new(preview, clock)
         local name = preview and "RE2CoopSoloPreview" or "RE2CoopCampaignAvatar"
         local object = assert(create:call(nil, name), "could not create avatar")
         assert(object:get_address() ~= player:get_address(), "avatar aliases the local player")
-        state = {object=object, assets=assets, body=body, banks=banks, parts={}, player=player,
+        state = {object=object, assets=assets, body=body, banks=banks, parts={}, player=player, motion_source=source,
             deadline=os.time()+startup_window}
         state.transform = assert(object:call("get_Transform"))
         visible(false)
@@ -498,18 +543,90 @@ function M.new(preview, clock)
         return 'clip_readback_rejected_using_previous'
     end
 
+    local function cancel_list(at,reject)
+        local pending=state.list_pending
+        if not pending then return true end
+        local ok,restored=pcall(state.list_loader.finish,state.list_loader,pending,false)
+        if not ok or not restored then state.list_rollback_failed=true;return false end
+        if state.list_witness then state.list_witness:invalidate() end
+        state.list_pending,state.list_pending_deadline,state.list_pending_run=nil,nil,nil
+        if state.verified then
+            state.selected=pending
+            reject_variant(at)
+            if not reject then state.rejected,state.rejected_run,state.rollback_until=nil,nil,nil end
+        else
+            state.selected,state.aligned=nil,nil
+        end
+        return true
+    end
+
     local function select_clip(selected, at)
         local missing = state.missing
         if same_clip(missing, selected) and at < missing.retry_at then return false, missing.reason end
+        if selected.list and not motion_identity.list_for_character(selected.list,state.assets.folder) then
+            return false,'motion_list_character_mismatch'
+        end
         local checked, variants, native_name, native_end = true, nil, nil, nil
         if selected.bank_type ~= nil then
             checked, variants, native_name, native_end = pcall(verified_bank_types, state, selected)
         else
             variants = clip_bank_types(state.motion, selected)
         end
+        if checked and selected.list and not state.list_pending then
+            if state.list_witness==nil then
+                local ok,reader=pcall(motion_identity.new_list_reader,function() return os.time() end)
+                state.list_witness=ok and reader or false
+            end
+            local witnessed
+            if state.list_witness then
+                local ok,value=pcall(state.list_witness.read,state.list_witness,state.motion,selected)
+                if ok then witnessed=value end
+            end
+            if witnessed~=selected.list then
+                if state.list_loader==nil then
+                    local ok,reader=pcall(motion_identity.new_list_loader,state.motion,state.motion_source,state.assets.folder)
+                    state.list_loader=ok and reader or false
+                end
+                if state.list_loader then
+                    local ok,loaded,added=pcall(state.list_loader.load,state.list_loader,selected)
+                    if ok and loaded and added then
+                        -- Loading the native asset is not clip or playback confirmation.
+                        state.list_pending={list=selected.list,bank=selected.bank,bank_type=selected.bank_type,
+                            id=selected.id,name=selected.name}
+                        state.list_pending_deadline,state.list_pending_run=state.deadline,state.input_run
+                        if state.list_witness then state.list_witness:invalidate() end
+                        state.missing=nil
+                        return false,'motion_list_pending'
+                    end
+                    if state.list_loader:unsafe() then
+                        state.list_rollback_failed=true
+                        return false,'motion_list_rollback_failed'
+                    end
+                    if not ok or not loaded then return false,'motion_list_unavailable' end
+                else
+                    return false,'motion_list_unavailable'
+                end
+            end
+        end
+        if selected.list then
+            local kind=signed_bank_type(selected.bank_type)
+            local ok,name,duration=pcall(motion_identity.read_clip,state.motion_lookup,state.motion,selected.bank,selected.id,kind,true)
+            if not ok or name==nil then return false,'motion_list_pending' end
+            if name~=selected.name then
+                if state.list_pending then cancel_list(at,true) end
+                return false,'motion_list_clip_mismatch'
+            end
+            local known,resource=false,nil
+            if state.list_witness then
+                known,resource=pcall(state.list_witness.read,state.list_witness,state.motion,selected)
+            end
+            if not known or resource~=selected.list then return false,'motion_list_resource_pending' end
+            -- A matching default/other bank does not confirm a resource-bound clip.
+            checked,variants,native_name,native_end=true,{kind},name,duration
+        end
         if not checked or #variants == 0 then
             local reason = not checked and 'clip_metadata_pending' or nil
-            state.missing = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,
+            state.missing = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,list=selected.list,
                 retry_at=at+1, reason=reason}
             if checked then state.motion:call("setupMotionBank()") end
             return false, reason
@@ -534,7 +651,7 @@ function M.new(preview, clock)
         -- A visible native crossfade already advances the incoming clip. Seeking
         -- after it becomes dominant would replace the blended pose with a jump.
         state.blended_entry = state.blend_until ~= nil
-        state.selected = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,
+        state.selected = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,list=selected.list,
             continuous_loop=continuous_loop(selected.name)}
         state.aligned, state.variant = nil, 0
         next_variant(start_frame)
@@ -623,6 +740,12 @@ function M.new(preview, clock)
             self:clear()
             return false, 'object_lost'
         end
+        if state and state.list_pending and (state.list_pending_run~=pose.observer_run_id
+            or os.time()>=state.list_pending_deadline or not M.valid_motion(selected) or not state.list_loader:pending(selected)) then
+            if not cancel_list(sample_time or clock(),false) then
+                self:clear();return false,'motion_list_rollback_failed'
+            end
+        end
         if not M.valid_motion(selected) then
             if not state then return false, 'motion_or_scenario_missing' end
             state.input_run, state.input_sequence = pose.observer_run_id, pose.observer_sequence
@@ -660,6 +783,7 @@ function M.new(preview, clock)
             if ready and (now < state.deadline or state.aligned) then
                 changed, unavailable = select_clip(selected, at)
             end
+            if state.list_rollback_failed then self:clear();return false,'motion_list_rollback_failed' end
             if ready and not changed and state.has_verified_animation then
                 set_playback_speed(state, 1)
                 return retain_pose(pose, at, unavailable or 'clip_unavailable_using_previous')
@@ -677,7 +801,9 @@ function M.new(preview, clock)
             return false, reason
         end
         local node = state.layer:call("get_HighestWeightMotionNode")
-        if not matches_node(node, selected, state.variants[state.variant], state.native_clip_name) then
+        local matches=matches_node(node, selected, state.variants[state.variant], state.native_clip_name)
+        if selected.list then matches=matches and motion_identity.read_bank_type(node)==selected.bank_type end
+        if not matches then
             if state.blend_until and at < state.blend_until and parts_ready() then
                 return apply_pose(pose, at), 'clip_blending'
             end
@@ -723,6 +849,22 @@ function M.new(preview, clock)
             if not preserve_frame then state.phase_seed = nil end
             state.aligned, state.aligned_run = pose.observer_sequence, pose.observer_run_id
             state.blended_entry = nil
+        end
+        if state.list_pending then
+            local observed,resource=pcall(state.list_witness.read,state.list_witness,state.motion,selected)
+            if not observed or resource==nil then return retain_pose(pose,at,'motion_list_resource_pending') end
+            if resource~=selected.list then
+                cancel_list(at,true)
+                if state.list_rollback_failed then self:clear();return false,'motion_list_rollback_failed' end
+                return retain_pose(pose,at,'motion_list_resource_mismatch')
+            end
+            local ok,committed=pcall(state.list_loader.finish,state.list_loader,selected,true)
+            if not ok or not committed then
+                cancel_list(at,true)
+                if state.list_rollback_failed then self:clear();return false,'motion_list_rollback_failed' end
+                return retain_pose(pose,at,'motion_list_commit_failed')
+            end
+            state.list_pending,state.list_pending_deadline,state.list_pending_run=nil,nil,nil
         end
         state.has_verified_animation = true
         local kind = state.variants[state.variant]

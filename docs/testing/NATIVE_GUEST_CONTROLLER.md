@@ -74,3 +74,34 @@ auf dem Host-PC, garantierte Gegenfigur-Motion-Banks, andere Waffenmodelle
 als VP70, vollständige Inventarlayoutübernahme, gemeinsame Gegner-KI und
 Treffer, native gemeinsame Tür-/Storyaktionen. Drei erfolgreiche vollständige
 Läufe desselben Builds auf zwei PCs bleiben Voraussetzung für Known-Good.
+
+## Ergänzung: echte Laufbank-Ressourcen der Partnerdarstellung
+
+Die neue Animationsanbindung ist weiterhin E2. Bei einem später erlaubten
+Spieltest auf beiden PCs dieselbe Folge ausführen: stehen, gehen, laufen,
+anhalten, zielen und erneut gehen. Zuerst Gast, dann Host bewegen; danach
+beide gleichzeitig in unterschiedliche Richtungen. Beide Geschichten und
+die Tankstellen-Eingangsszene getrennt prüfen. Die eigene Kamera und native
+Steuerung müssen unabhängig bleiben.
+
+Die Partnerfigur muss dabei Body, Kopf und Haare behalten und die tatsächliche
+Laufanimation zeigen. Waffenwechsel und einen neuen Bereich separat testen.
+Bei `motion_list_pending`, `motion_list_resource_pending`,
+`motion_list_unavailable` oder `motion_list_clip_mismatch` Rolle, Uhrzeit,
+vorige und neue Aktion festhalten. Ein fehlgeschlagener Ressourcenwechsel
+darf keine falsche Animation bestätigen oder eine fremde Spieler-Motion
+verändern. Eine bereits bestätigte Figur soll während einer fehlenden neuen
+Animation ihre Position weiter darstellen, soweit die native Rücklesung
+gültig bleibt.
+
+Bei einer anderen Ressource für dieselbe bereits bestätigte Bank-ID und
+denselben Typ hält der aktuelle Kandidat konservativ die vorige Animation.
+Das ist ein offener Ersetzungsfall. Erst reale Quellenfolgen können belegen,
+welche Listen gemeinsam aktiv sein dürfen. Ein grün durchlaufender Test mit
+synthetischen `.motlist`-Namen ist kein Nachweis vorhandener RE2-Ressourcen.
+
+Lobbyverlassen, Wiedereintritt und reguläres Beenden prüfen die Entfernung
+der ausschließlich eigenen visuellen Instanz. Diese Abnahme bestätigt keine
+zusätzliche native Kollision, Gegnerinteraktion, Schadensinstanz oder eigene
+Remote-Spielerphysik. Für die vollständige native Partnerfigur bleibt der
+getrennte Registrierungs-/Controller-Versuch erforderlich.

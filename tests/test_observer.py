@@ -35,6 +35,61 @@ def running_server(protocol_version=0):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_motion_list_is_preserved_from_observation_to_host(self):
+        from observer import valid_motion
+
+        # Synthetic protocol fixture; this is not evidence of an in-game resource.
+        motion = {"bank": 1000, "id": 230, "name": "pl00_0230_KFF_Jog_LCycle_Loop",
+                  "frame": 30.0, "end_frame": 80.0, "bank_type": 0x80000004,
+                  "list": "sectionroot/animation/player/pl10/motion/test_guest_run.motlist"}
+        self.assertTrue(valid_motion(motion))
+        with patch.object(Path, "read_text", return_value=json.dumps({**SAMPLE, "motion": motion})):
+            parsed = read_sample("observer.json")
+        self.assertEqual(parsed["motion"], motion)
+        with running_server(1) as server:
+            forward_sample(server.server_address[1], "leon", parsed, protocol_version=1)
+            self.assertEqual(server.host_state.state["players"]["leon"]["motion"], motion)
+
+    def test_motion_list_only_accepts_canonical_player_resources_up_to_240_characters(self):
+        from observer import valid_motion
+
+        motion = {"bank": 1000, "id": 230, "name": "jog", "frame": 0,
+                  "end_frame": 80, "bank_type": 0xffffffff}
+        prefix = "sectionroot/animation/player/"
+        bounded = prefix + "pl00/" + "a" * 198 + ".motlist"
+        self.assertEqual(len(bounded), 240)
+        for path in (prefix + "pl00/jog.motlist", prefix + "pl10/body/jog_01.motlist",
+                     prefix + "common/a/b/c_1.motlist", bounded):
+            with self.subTest(path=path):
+                self.assertTrue(valid_motion({**motion, "list": path}))
+        for path in (bounded + "a", prefix + "pl00/" + "a" * 199 + ".motlist",
+                     None, True, 1, [], "", prefix + "pl20/jog.motlist",
+                     prefix + "pl00/.motlist", prefix + "pl00/jog.motlist.85",
+                     prefix + "pl00/jog.MOTLIST", prefix + "pl00/Jog.motlist",
+                     prefix + "pl00/../jog.motlist", prefix + "pl00//jog.motlist",
+                     prefix + "pl00/a./jog.motlist", prefix + "pl00/a-b/jog.motlist",
+                     prefix + "pl00/jög.motlist", prefix + "pl00/jog.motlist\n",
+                     "/" + prefix + "pl00/jog.motlist", "C:/" + prefix + "pl00/jog.motlist",
+                     "natives/stm/" + prefix + "pl00/jog.motlist",
+                     "stm/" + prefix + "pl00/jog.motlist",
+                     prefix + "pl00\\jog.motlist", prefix + "pl00/jog:1.motlist"):
+            with self.subTest(path=path):
+                self.assertFalse(valid_motion({**motion, "list": path}))
+
+    def test_motion_list_requires_valid_bank_type_and_keeps_existing_metadata_guards(self):
+        from observer import valid_motion
+
+        motion = {"bank": 1000, "id": 230, "name": "jog", "frame": 0, "end_frame": 80,
+                  "list": "sectionroot/animation/player/pl00/jog.motlist"}
+        self.assertFalse(valid_motion(motion))
+        for bank_type in (None, True, -1, 0x100000000, 4.5, "4"):
+            self.assertFalse(valid_motion({**motion, "bank_type": bank_type}))
+        scoped = {**motion, "bank_type": 0}
+        for invalid in ({"extra": 1}, {"bank": True}, {"id": -1}, {"name": "bad\nname"},
+                        {"frame": float("nan")}, {"end_frame": float("inf")}, {"frame": 81}):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(valid_motion({**scoped, **invalid}))
+
     def test_head_rotation_requires_campaign_scope_and_a_finite_unit_quaternion(self):
         sample = {**SAMPLE, "available": True, "observed_at": 100, "campaign_attempt_id": "a" * 32,
                   "campaign_area": {"scenario": 1, "map": 112, "area": 5}, "head_rotation": [0, .6, 0, .8]}

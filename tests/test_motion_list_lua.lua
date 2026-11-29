@@ -1,0 +1,220 @@
+-- Resources below are synthetic fixtures, not confirmed installed RE2 paths.
+local types=dofile('tests/motion_identity_fixture.lua')
+local script='reframework/autorun/re2_coop/motion_identity.lua'
+local path='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
+local function fixture()
+    local f={now=100,count=0,slots={},loads=0,allocations=0,source_writes=0,resources=0}
+    local function object(id,call) return {get_address=function() return id end,call=call} end
+    local native_holder=object(50,function(_,name)
+        assert(name=='get_ResourcePath');return f.path or 'natives/stm/'..path..'.99'
+    end)
+    local bank=object(60,function(_,name)
+        if name=='get_BankID' then return f.bank_id or 1000 end
+        if name=='get_BankType' then return f.bank_type or 0x80000004 end
+        if name=='get_TargetMotionList' then return native_holder end
+        error('unexpected bank call:'..name)
+    end)
+    f.source=object(10,function(_,name,index,kind,id,info)
+        if name=='getActiveMotionBankCount' then f.resources=f.resources+1;return f.active_count or 1 end
+        if name=='getActiveMotionBank(System.UInt32)' then
+            if index==1 and f.other_bank then return f.other_bank end
+            return bank
+        end
+        assert(name=='getMotionInfo(System.UInt32, System.Int32, System.UInt32, via.motion.MotionInfo)')
+        assert(index==1000 and kind==-0x7ffffffc and id==160)
+        info.name=f.clip_name or 'claire_run';return not f.lookup_miss
+    end)
+    f.owned=object(20,function(_,name,index,value)
+        if name=='getDynamicMotionBankCount' then return f.count end
+        if name=='getDynamicMotionBank(System.Int32)' then
+            if index<0 or index>=f.count then
+                f.out_of_range=true
+                error('native slot outside the current count')
+            end
+            return f.slots[index]
+        end
+        if name=='setDynamicMotionBankCount(System.Int32)' then
+            if index<f.count then
+                if f.ignore_shrink then return end
+                for slot=index,f.count-1 do f.slots[slot]=nil end
+            end
+            f.count=index
+            return
+        end
+        if name=='setDynamicMotionBank(System.Int32, via.motion.DynamicMotionBank)' then
+            f.slots[index]=value
+            if f.throw_after_slot then error('setter applied then raised') end
+            return
+        end
+        assert(name=='setupMotionBank()')
+        f.loads=f.loads+1
+        if f.replace_on_setup then f.slots[0]=object(999) end
+    end)
+    local env=setmetatable({sdk={
+        find_type_definition=function(owner) return types(owner,f.metadata) end,
+        create_instance_global=function(owner)
+            assert(owner=='via.motion.MotionInfo')
+            return {call=function(self,name)
+                if name=='.ctor()' then return end
+                if name=='get_MotionName' then return self.name end
+                assert(name=='get_MotionEndFrame');return 48
+            end}
+        end,
+        create_instance=function(owner)
+            assert(owner=='via.motion.DynamicMotionBank');f.allocations=f.allocations+1
+            local obj=object(100+f.allocations,function(self,name,value)
+                if name=='.ctor()' then self.initialized=true;return end
+                if name:match('^get_') then return self[name:sub(5)] end
+                assert(self.initialized and name:match('^set_'))
+                if name==f.ignore_bank_setter then return end
+                self[name:sub(5)]=value
+            end)
+            function obj:add_ref() self.retained=true;return self end
+            return obj
+        end,
+        create_resource=function(kind,value)
+            assert(kind=='via.motion.MotionListResource' and value:match('%.motlist$'))
+            f.resource_calls=(f.resource_calls or 0)+1
+            if f.missing_resource then return nil end
+            return {create_holder_global=function(_,holder)
+                assert(holder=='via.motion.MotionListResourceHolder')
+                return {path=value,get_address=function() return 200+f.resource_calls end}
+            end}
+        end,
+    }},{__index=_G})
+    f.api=assert(loadfile(script,'t',env))()
+    f.selected={bank=1000,id=160,bank_type=0x80000004,name='claire_run',frame=12,end_frame=48,list=path}
+    return f
+end
+
+local f=fixture()
+assert(type(f.api.new_list_reader)=='function' and type(f.api.new_list_loader)=='function',
+    'native selected motion-list transport and owned bank loader are missing')
+assert(f.api.valid_list(path) and not f.api.valid_list(path..'.99'))
+for _,bad in ipairs({'../'..path,path:gsub('pl10','pl20'),path:gsub('/motion/','/../'),
+    path:gsub('/motion/','//motion/'),path:upper(),path:gsub('motlist','pfb'),path..'\0',('a'):rep(241)}) do
+    assert(not f.api.valid_list(bad),'accepted noncanonical motion resource:'..bad)
+end
+local reader=f.api.new_list_reader(function() return f.now end)
+assert(reader:read(f.source,f.selected)==path,'did not capture the actual selected native list')
+f.path='sectionroot/animation/player/pl10/motion/replaced.motlist'
+assert(reader:read(f.source,f.selected)==f.path,'same-tick native bank replacement exported the cached old resource')
+f.now=101
+assert(reader:read(f.source,f.selected)==f.path)
+f.now=102;f.bank_type=5
+assert(reader:read(f.source,f.selected)==nil,'another native bank type was treated as this clip')
+f.bank_type=nil;f.now=103;f.clip_name='foreign_clip'
+assert(reader:read(f.source,f.selected)==nil,'native name mismatch still exported a resource')
+f.clip_name=nil;f.now=104;f.active_count=65
+assert(reader:read(f.source,f.selected)==nil,'unbounded native-bank enumeration')
+f.active_count=2;f.now=105
+f.other_bank={get_address=function() return 61 end,call=function(_,name)
+    if name=='get_BankID' then return 1000 end
+    if name=='get_BankType' then return 0x80000004 end
+    assert(name=='get_TargetMotionList')
+    return {call=function(_,method) assert(method=='get_ResourcePath');return path end}
+end}
+assert(reader:read(f.source,f.selected)==nil,'ambiguous active resources were guessed')
+f=fixture();reader=f.api.new_list_reader(function() return f.now end)
+f.active_count=2
+local competing=false
+f.other_bank={get_address=function() return 61 end,call=function(_,name)
+    if name=='get_BankID' then return competing and 1000 or 2000 end
+    if name=='get_BankType' then return f.selected.bank_type end
+    assert(name=='get_TargetMotionList')
+    return {call=function() return path:gsub('test_guest_run','conflicting') end}
+end}
+assert(reader:read(f.source,f.selected)==path)
+competing=true
+assert(reader:read(f.source,f.selected)==nil,'same-tick second native bank bypassed unique-resource validation')
+
+f=fixture()
+assert(not pcall(f.api.new_list_loader,f.source,f.source,'pl1000'),'local player motion accepted as owned receiver')
+local loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+local loaded,added=loader:load(f.selected)
+assert(loaded and added)
+assert(type(loader.pending)=='function' and loader:pending(f.selected),
+    'appended list was treated as committed before playback confirmation')
+local first=f.slots[0]
+assert(f.count==1 and f.loads==1 and first.retained and first.MotionList.path==path)
+assert(first.OverwriteBankID==true and first.BankID==1000 and first.OverwriteBankType==true
+    and first.BankType==0x80000004,'intrinsic list ID/type was used instead of verified sender identity')
+local conflicting={bank=1000,id=161,bank_type=f.selected.bank_type,name='claire_walk',
+    list=path:gsub('test_guest_run','test_guest_walk')}
+assert(not loader:load(conflicting) and f.count==1 and f.resource_calls==1,
+    'second list appended before the first was verified')
+assert(not loader:finish(conflicting,true) and loader:pending(f.selected),'different resource confirmed the pending bank')
+local same_resource={bank=1000,id=162,bank_type=f.selected.bank_type,name='claire_turn',list=path}
+assert(loader:pending(same_resource) and loader:finish(same_resource,true) and not loader:pending(f.selected),
+    'a verified clip change in the same resource could not complete the append')
+assert(not loader:load(conflicting) and f.count==1 and f.slots[0]==first and f.resource_calls==1,
+    'conflicting list replaced a previously verified bank')
+assert(loader:load(f.selected) and f.count==1 and f.loads==1 and f.resource_calls==1,'reloaded a repeated resource')
+for i=2,8 do
+    local selected={bank=1000,id=160,bank_type=i,name='claire_run',list=path:gsub('test_guest_run','test_'..i)}
+    assert(loader:load(selected) and loader:finish(selected,true))
+end
+assert(not loader:load({bank=1000,id=160,bank_type=9,name='claire_run',list=path:gsub('test_guest_run','ninth')}))
+assert(f.count==8 and f.resource_calls==8,'resource budget exceeded')
+
+f=fixture();loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(loader:load(f.selected))
+assert(type(loader.finish)=='function' and loader:finish(f.selected,false) and not loader:pending(f.selected)
+    and f.count==0 and f.loads==2,'a wrong unverified clip left an active bank installed')
+assert(not loader:load(f.selected) and f.resource_calls==1,'rejected resource was retried')
+assert(loader:load(conflicting) and loader:finish(conflicting,true) and f.count==1,
+    'rolled-back bank prevented a different list from loading')
+
+f=fixture();loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(loader:load(f.selected))
+f.ignore_shrink=true
+assert(not loader:finish(f.selected,false) and f.count==1,'failed resize falsely reported a clean rollback')
+f.ignore_shrink=false
+assert(not loader:load(conflicting) and not loader:finish(f.selected,false) and f.count==1,
+    'writes continued after an unverified rollback')
+
+f=fixture();loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(loader:load(f.selected) and loader:finish(f.selected,true))
+local another_bank={bank=1000,bank_type=5,list=path}
+assert(loader:load(another_bank))
+f.count=0
+assert(not loader:finish(another_bank,false) and not f.out_of_range,
+    'rollback read a slot after its owning array was shrunk')
+
+for _,setter in ipairs({'set_MotionList','set_BankType','set_OverwriteBankID'}) do
+    f=fixture();f.ignore_bank_setter=setter
+    loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+    assert(not loader:load(f.selected) and f.count==0 and f.loads==0,
+        'bank with unapplied property was attached: '..setter)
+end
+f=fixture();f.replace_on_setup=true;loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(not loader:load(f.selected) and f.count==1 and f.slots[0]:get_address()==999,
+    'setup replaced the appended slot or rollback touched a foreign slot')
+assert(type(loader.unsafe)=='function' and loader:unsafe() and not loader:load(conflicting)
+    and f.count==1 and f.resource_calls==1 and f.loads==1,
+    'unrecoverable provisional append did not stop further resource writes')
+
+f=fixture();loader=f.api.new_list_loader(f.owned,f.source,'pl0000')
+assert(not loader:load(f.selected) and not f.resource_calls and f.count==0,'Claire resource loaded into Leon role')
+f=fixture();f.count=64;loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(not loader:load(f.selected) and not f.resource_calls and f.count==64)
+f=fixture();f.missing_resource=true;loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(not loader:load(f.selected) and f.count==0)
+assert(not loader:load(f.selected) and f.resource_calls==1,'failed list loaded on every pose')
+f=fixture();f.throw_after_slot=true;loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(not loader:load(f.selected) and f.count==0,'partial append not rolled back on owned motion')
+f=fixture();loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(loader:load(f.selected));f.slots[0]={get_address=function() return 999 end}
+assert(not loader:load(f.selected) and loader:unsafe(),'changed pending native slot was overwritten or trusted')
+f=fixture();loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
+assert(loader:load(f.selected) and loader:finish(f.selected,true))
+first=f.slots[0]
+f.slots[0]={get_address=function() return 999 end}
+assert(not loader:load(another_bank) and loader:unsafe(), 'foreign change to a committed native slot went unreported')
+f.slots[0]=first
+assert(not loader:load(another_bank) and f.count==1 and f.resource_calls==1 and f.loads==1,
+    'writes resumed after a committed native slot changed')
+f=fixture();f.metadata={get_TargetMotionList={returns='System.Object'}}
+assert(not pcall(f.api.new_list_reader,function() return 100 end) and f.resources==0,
+    'unsupported resource signature reached live getters')
+print('Native selected motion list: identity, canonical paths, typed owned append, rollback and budgets passed')

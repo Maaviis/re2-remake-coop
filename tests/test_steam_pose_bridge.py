@@ -128,6 +128,28 @@ class SteamPoseTests(unittest.TestCase):
         return {**make_proposal(player_id, position_sample),
                 "session_id": self.guest.replica.session_id}
 
+    def test_motion_list_survives_both_steam_roles_and_rejects_untrusted_paths(self):
+        from guest_pose import _pose
+        from protocol import v1
+
+        motion = {"bank": 1000, "id": 230, "name": "jog", "frame": 30, "end_frame": 80,
+                  "bank_type": 4, "list": "sectionroot/animation/player/pl10/motion/test_guest_run.motlist"}
+        scoped = {**sample(1, [1, 2, 3]), "motion": motion,
+                  "campaign_attempt_id": "a" * 32}
+        def wire(message):
+            return v1.decode(v1.encode(message, steam_pose=True), steam_pose=True)
+        local = self.host.local(scoped, now=100)
+        self.assertIsNotNone(local)
+        self.assertTrue(self.guest.receive(wire(local)))
+        event = self.host.receive(wire(self.guest_proposal(scoped)), now=100)
+        self.assertTrue(self.guest.receive(wire(event)))
+        for player in ("leon", "claire"):
+            self.assertEqual(_pose(self.guest.replica.state["players"][player])["motion"], motion)
+        for invalid in ({**motion, "list": "../jog.motlist"},
+                        {key: value for key, value in motion.items() if key != "bank_type"}):
+            proposal = self.guest_proposal({**scoped, "sequence": 2, "motion": invalid})
+            self.assertIsNone(self.host.receive(wire(proposal), now=100))
+
     def test_both_directions_and_sequence(self):
         applied = self.host.local(sample(1, [1, 2, 3]), now=100)
         self.assertTrue(self.guest.receive(applied))

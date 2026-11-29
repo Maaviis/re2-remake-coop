@@ -776,7 +776,8 @@ end
 
 do
     local guest = campaign_peer('G', true)
-    guest.document.pose.motion = {bank=1000,id=160,bank_type=0x80000004,name='source_idle',frame=8,end_frame=48}
+    local list='sectionroot/animation/player/pl00/motion/test_guest_run.motlist'
+    guest.document.pose.motion = {bank=1000,id=160,bank_type=0x80000004,name='source_idle',frame=8,end_frame=48,list=list}
     guest.guard.load_hold.phase = 'releasing'
     guest.document.pose.equipment = {weapon={joint='r_weapon',p={0,0,0},q={0,0,0,1},s={1,1,1}}}
     render(guest)
@@ -794,6 +795,7 @@ do
     render(guest)
     assert(guest.avatar_pose.motion.name=='source_idle' and guest.mesh_components==0)
     assert(guest.avatar_pose.motion.bank_type==0x80000004, 'scoped pose lost the peer bank type')
+    assert(guest.avatar_pose.motion.list==list,'live Lua marker discarded the actual peer motion resource')
     assert(guest.avatar_pose.equipment.weapon.joint=='r_weapon')
     local previous_advances=guest.avatar_advances
     guest.update()

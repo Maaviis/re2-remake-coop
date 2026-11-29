@@ -49,9 +49,9 @@ function M.new_lookup()
     return {info=info, name=name, duration=duration_ok and duration or nil, default=default, typed=typed}
 end
 
-function M.read_clip(lookup, motion, bank, id, kind)
+function M.read_clip(lookup, motion, bank, id, kind, force_typed)
     local found
-    if kind == -1 then
+    if kind == -1 and not force_typed then
         found = lookup.default:call(motion, bank, id, lookup.info)
     else
         found = lookup.typed:call(motion, bank, kind, id, lookup.info)
@@ -61,6 +61,264 @@ function M.read_clip(lookup, motion, bank, id, kind)
     if not lookup.duration then return name end
     local ok, duration = pcall(lookup.duration.call, lookup.duration, lookup.info)
     return name, ok and duration or nil
+end
+
+local list_folders={pl00=true,pl10=true,common=true}
+local function uint(value) return math.type(value)=='integer' and value>=0 and value<=0xffffffff end
+function M.valid_list(path)
+    if type(path)~='string' or #path>240 or path:find('//',1,true) then return false end
+    local folder,tail=path:match('^sectionroot/animation/player/([a-z0-9_]+)/([a-z0-9_/]+)%.motlist$')
+    return folder~=nil and list_folders[folder]==true and tail:sub(1,1)~='/' and tail:sub(-1)~='/'
+end
+function M.list_for_character(path,character)
+    if not M.valid_list(path) then return false end
+    local expected=({pl0000='pl00',pl1000='pl10'})[character]
+    local folder=path:match('^sectionroot/animation/player/([^/]+)/')
+    return expected~=nil and (folder==expected or folder=='common')
+end
+local function canonical_list(path)
+    if type(path)~='string' then return nil end
+    path=path:lower():gsub('\\','/'):gsub('^natives/stm/',''):gsub('%.%d+$','')
+    if M.valid_list(path) then return path end
+end
+local function checked(owner,signature,result,...)
+    return checked_method(sdk.find_type_definition(owner),signature,result,...)
+end
+
+-- Read the actual leaf resource of the selected source bank. No guessed paths.
+function M.new_list_reader(clock)
+    local count=checked('via.motion.Motion','getActiveMotionBankCount','System.UInt32')
+    local at=checked('via.motion.Motion','getActiveMotionBank(System.UInt32)','via.motion.MotionBank','System.UInt32')
+    local id=checked('via.motion.MotionBank','get_BankID','System.UInt32')
+    local kind=checked('via.motion.MotionBank','get_BankType','System.UInt32')
+    local target=checked('via.motion.MotionBank','get_TargetMotionList','via.motion.MotionListBaseResourceHolder')
+    local path=checked('via.ResourceHolder','get_ResourcePath','System.String')
+    local lookup=M.new_lookup()
+    local cache
+    local self={}
+    function self:invalidate() cache=nil end
+    function self:read(motion,selected)
+        if type(selected)~='table' or not uint(selected.bank) or not uint(selected.id) or not uint(selected.bank_type) then return nil end
+        local size=count:call(motion)
+        if not uint(size) or size>64 then return nil end
+        local now=clock()
+        local key=table.concat({motion:get_address(),size,selected.bank,selected.id,selected.bank_type,selected.name},':')
+        -- With several slots, another slot can acquire this identity without
+        -- changing the count or the previously selected slot. Recheck uniqueness.
+        if size==1 and cache and cache.key==key and now>=cache.at and now-cache.at<1 then
+            if not cache.path then return nil end
+            local bank=at:call(motion,cache.index)
+            if bank and bank:get_address()==cache.address and id:call(bank)==selected.bank
+                and kind:call(bank)==selected.bank_type then
+                local holder=target:call(bank)
+                if holder and canonical_list(path:call(holder))==cache.path then return cache.path end
+            end
+        end
+        cache={key=key,at=now}
+        local signed=selected.bank_type>0x7fffffff and selected.bank_type-0x100000000 or selected.bank_type
+        if M.read_clip(lookup,motion,selected.bank,selected.id,signed,true)~=selected.name then return nil end
+        local found,found_at,found_address
+        for index=0,size-1 do
+            local bank=at:call(motion,index)
+            if bank and id:call(bank)==selected.bank and kind:call(bank)==selected.bank_type then
+                local holder=target:call(bank)
+                local value=holder and canonical_list(path:call(holder))
+                if not value or found and found~=value then return nil end
+                found,found_at,found_address=value,index,bank:get_address()
+            end
+        end
+        if not found or count:call(motion)~=size then return nil end
+        local bank=at:call(motion,found_at)
+        if not bank or bank:get_address()~=found_address or id:call(bank)~=selected.bank
+            or kind:call(bank)~=selected.bank_type then return nil end
+        local holder=target:call(bank)
+        if not holder or canonical_list(path:call(holder))~=found then return nil end
+        cache.path,cache.index,cache.address=found,found_at,found_address
+        return found
+    end
+    return self
+end
+
+-- Append only to the receiver's owned visual Motion, never the local Player.
+-- Native clip metadata and the played node still have to confirm the animation.
+function M.new_list_loader(owned,source,character)
+    assert(owned:get_address()~=source:get_address(),'motion_list_local_player')
+    local expected=({pl0000='pl00',pl1000='pl10'})[character]
+    assert(expected,'motion_list_character')
+    local motion,base,dynamic='via.motion.Motion','via.motion.DynamicMotionBankBase','via.motion.DynamicMotionBank'
+    local count=checked(motion,'getDynamicMotionBankCount','System.Int32')
+    local get=checked(motion,'getDynamicMotionBank(System.Int32)',dynamic,'System.Int32')
+    local resize=checked(motion,'setDynamicMotionBankCount(System.Int32)','System.Void','System.Int32')
+    local set=checked(motion,'setDynamicMotionBank(System.Int32, via.motion.DynamicMotionBank)','System.Void','System.Int32',dynamic)
+    local setup=checked(motion,'setupMotionBank()','System.Void')
+    local priority=checked(base,'get_Priority','System.Int32')
+    local ctor=checked(dynamic,'.ctor()','System.Void')
+    local holder_type='via.motion.MotionListResourceHolder'
+    local get_list=checked(dynamic,'get_MotionList',holder_type)
+    local set_list=checked(dynamic,'set_MotionList','System.Void',holder_type)
+    local properties={{'OverwriteBankID','System.Boolean'},{'BankID','System.UInt32'},
+        {'OverwriteBankType','System.Boolean'},{'BankType','System.UInt32'},
+        {'Priority','System.Int32'},{'Order','System.Int32'}}
+    local accessors={}
+    for index,property in ipairs(properties) do
+        local name,typ=property[1],property[2]
+        accessors[index]={get=checked(base,'get_'..name,typ),set=checked(base,'set_'..name,'System.Void',typ)}
+    end
+    local attempted,committed,entries,attempt_count={},{},{},0
+    local pending,disabled
+    local self={}
+
+    local function bank_key(selected)
+        if type(selected)=='table' and uint(selected.bank) and uint(selected.bank_type) then
+            return selected.bank..':'..selected.bank_type
+        end
+    end
+
+    local function same_object(actual,expected_object)
+        return actual~=nil and actual:get_address()==expected_object:get_address()
+    end
+
+    local function entries_unchanged()
+        for _,entry in ipairs(entries) do
+            if not same_object(get:call(owned,entry.index),entry.bank) then return false end
+        end
+        return true
+    end
+
+    local function slot_attached(entry)
+        return count:call(owned)==entry.index+1 and same_object(get:call(owned,entry.index),entry.bank)
+            and entries_unchanged()
+    end
+
+    local function rollback(entry,partial)
+        local size=count:call(owned)
+        if partial and size==entry.index and not entry.setup_attempted then return entries_unchanged() end
+        if size~=entry.index+1 or not entries_unchanged() then return false end
+        local current=get:call(owned,entry.index)
+        if not (same_object(current,entry.bank) or partial and not current and not entry.setup_attempted) then
+            return false
+        end
+        -- A native setter can raise after taking effect. Inspect the count before setup.
+        pcall(resize.call,resize,owned,entry.index)
+        if count:call(owned)~=entry.index or not entries_unchanged() then return false end
+        setup:call(owned)
+        return count:call(owned)==entry.index and entries_unchanged()
+    end
+
+    local function undo(entry,partial)
+        local ok,restored=pcall(rollback,entry,partial)
+        if ok and restored then
+            pending=nil
+            return true
+        end
+        -- Retain the native references until the owned object is destroyed.
+        disabled=true
+        return false
+    end
+
+    function self:pending(selected)
+        return pending~=nil and pending.key==bank_key(selected) and pending.path==selected.list
+    end
+
+    function self:unsafe()
+        return disabled==true
+    end
+
+    function self:finish(selected,accepted)
+        if disabled or type(accepted)~='boolean' or not self:pending(selected) then return false end
+        if not accepted then return undo(pending,false) end
+        local ok,attached=pcall(slot_attached,pending)
+        if not ok or not attached then
+            disabled=true
+            return false
+        end
+        committed[pending.key]=pending
+        entries[#entries+1]=pending
+        pending=nil
+        return true
+    end
+
+    local function new_bank(selected,size)
+        local max_priority=0
+        for index=0,size-1 do
+            local bank=get:call(owned,index)
+            if bank then
+                local value=priority:call(bank)
+                if math.type(value)~='integer' or value< -0x80000000 or value>=0x7fffffff then return nil end
+                max_priority=math.max(max_priority,value)
+            end
+        end
+        local resource=sdk.create_resource('via.motion.MotionListResource',selected.list)
+        local holder=resource and resource:create_holder_global(holder_type)
+        if not holder then return nil end
+        local bank=assert(sdk.create_instance(dynamic))
+        bank:add_ref()
+        ctor:call(bank)
+        set_list:call(bank,holder)
+        if not same_object(get_list:call(bank),holder) then return nil end
+        local values={true,selected.bank,true,selected.bank_type,max_priority+1,size}
+        for index,property in ipairs(accessors) do
+            property.set:call(bank,values[index])
+        end
+        for index,property in ipairs(accessors) do
+            if property.get:call(bank)~=values[index] then return nil end
+        end
+        return bank,holder
+    end
+
+    local function attach(entry)
+        assert(count:call(owned)==entry.index and entries_unchanged())
+        resize:call(owned,entry.index+1)
+        assert(count:call(owned)==entry.index+1 and not get:call(owned,entry.index))
+        set:call(owned,entry.index,entry.bank)
+        assert(slot_attached(entry))
+        entry.setup_attempted=true
+        setup:call(owned)
+        assert(slot_attached(entry))
+    end
+
+    local function read_owned_size()
+        local size=count:call(owned)
+        local last=entries[#entries]
+        if last and (size~=last.index+1 or not entries_unchanged()) then return nil end
+        return size
+    end
+
+    function self:load(selected)
+        local identity=bank_key(selected)
+        if disabled or not identity or not M.valid_list(selected.list) then return false end
+        local folder=selected.list:match('^sectionroot/animation/player/([^/]+)/')
+        if folder~=expected and folder~='common' then return false end
+        if pending then
+            local checked,attached=pcall(slot_attached,pending)
+            if not checked or not attached then
+                disabled=true
+                return false
+            end
+            return self:pending(selected),false
+        end
+        local checked,size=pcall(read_owned_size)
+        if not checked or size==nil then
+            disabled=#entries>0
+            return false
+        end
+        if not uint(size) or size>64 then return false end
+        local previous=committed[identity]
+        if previous then return previous.path==selected.list,false end
+        local attempt=selected.list..':'..identity
+        if attempted[attempt] or attempt_count>=8 or size>=64 then return false end
+        attempted[attempt]=true
+        attempt_count=attempt_count+1
+        local ok,bank,holder=pcall(new_bank,selected,size)
+        if not ok or not bank then return false end
+        pending={key=identity,path=selected.list,index=size,bank=bank,holder=holder}
+        if not pcall(attach,pending) then
+            undo(pending,true)
+            return false
+        end
+        return true,true
+    end
+    return self
 end
 
 return M

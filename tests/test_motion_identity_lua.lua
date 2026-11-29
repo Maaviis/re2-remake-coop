@@ -14,7 +14,7 @@ local function fixture(override)
     f.motion={call=function(_, method, bank, kind, id, info)
         if method==default_lookup then info, id, kind = id, kind, -1 end
         assert((method==typed_lookup or method==default_lookup) and bank==1000 and id==160 and info.ready)
-        info.name=kind==-1 and 'default_idle' or 'typed_idle'
+        info.name=method==default_lookup and 'default_idle' or kind==-1 and 'typed_all_bits' or 'typed_idle'
         info.end_frame=kind==-1 and 68 or 132
         if kind ~= -1 then assert(kind==-0x7ffffffc) end
         return not f.lookup_miss
@@ -57,6 +57,8 @@ do
     assert(name=='typed_idle' and duration==132)
     name, duration=f.identity.read_clip(lookup, f.motion, 1000, 160, -1)
     assert(name=='default_idle' and duration==68)
+    name= f.identity.read_clip(lookup,f.motion,1000,160,-1,true)
+    assert(name=='typed_all_bits','UInt32 0xffffffff type used the untyped default lookup')
     f.lookup_miss=true
     name, duration=f.identity.read_clip(lookup, f.motion, 1000, 160, -1)
     assert(name==nil and duration==nil and f.allocations==1 and f.constructors==1,

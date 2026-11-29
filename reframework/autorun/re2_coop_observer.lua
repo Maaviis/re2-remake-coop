@@ -18,6 +18,7 @@ local waiting_for_area = false
 local output = "re2_coop_observer.json"
 local rotation_threshold = math.cos(math.rad(0.5) / 2)
 local motion_type = sdk.typeof("via.motion.Motion")
+local list_reader
 
 local function finite(value)
     return type(value) == "number" and value > -math.huge and value < math.huge
@@ -64,13 +65,24 @@ local function read_motion(player, scoped)
         and frame <= end_frame and type(name) == "string" and #name > 0 and #name <= 128
         and not name:find("%c")) then return nil end
     local bank_type = scoped and motion_identity.read_bank_type(node) or nil
-    return {bank = bank, id = id, name = name, frame = frame, end_frame = end_frame, bank_type = bank_type}
+    local motion={bank = bank, id = id, name = name, frame = frame, end_frame = end_frame, bank_type = bank_type}
+    if scoped and bank_type~=nil then
+        if list_reader==nil then
+            local ok,reader=pcall(motion_identity.new_list_reader,function() return os.time() end)
+            list_reader=ok and reader or false
+        end
+        if list_reader then
+            local ok,path=pcall(list_reader.read,list_reader,component,motion)
+            if ok then motion.list=path end
+        end
+    end
+    return motion
 end
 
 local function motion_key(motion)
     if motion == nil then return nil end
-    return ("%d:%d:%s:%s:%.6f:%.6f"):format(
-        motion.bank, motion.id, tostring(motion.bank_type), motion.name, motion.frame, motion.end_frame)
+    return ("%d:%d:%s:%s:%.6f:%.6f:%s"):format(
+        motion.bank, motion.id, tostring(motion.bank_type), motion.name, motion.frame, motion.end_frame,tostring(motion.list))
 end
 
 local function campaign_context(player)

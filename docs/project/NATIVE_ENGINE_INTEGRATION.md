@@ -458,3 +458,118 @@ blockierenden Codebefund. Neue RE2- und Zwei-PC-Läufe stehen aus.
 
 Die vollständige Quellsuite bestand mit 603 Python-Fällen und 43 Lua-Dateien.
 Diese Ergebnisse sind automatisierte Prüfungen, keine neue native Abnahme.
+
+## Native Laufbanken des Partners
+
+Der folgende Änderungssatz baut auf `1f901b0` auf. Er repariert den echten
+Animationspfad der bestehenden Partnerdarstellung. Eine zusätzliche native
+Gameplay-Figur mit eigenem Controller und Kollision ist damit ausdrücklich
+noch nicht implementiert. Der Nutzer hat erneut bestätigt, dass in diesem
+Arbeitslauf kein Spiel gestartet werden soll. Computer Use bleibt aus.
+
+### Belegte Implementierungsfehler
+
+Die bisherige Kopie dynamischer Bewegungsbanken behielt nur MotionBank und
+MotionList. Acht tatsächlich vorhandene Einstellungen aus
+`via.motion.DynamicMotionBankBase` gingen verloren: Priority, Order, BankID,
+BankType, BankTypeMaskBit und die zugehörigen drei Override-Schalter.
+Die rote Regression reproduzierte zuerst eine verlorene Priority. Die
+Korrektur liest sämtliche Einstellungen mit ihren tatsächlichen TDB70-Typen,
+schreibt sie in einen eigenen referenzgehaltenen Wrapper und prüft die
+Rücklesung. Die lokale Spielerbank wird nicht verändert. Dies ist ein
+belegter Codefehler, kein abschließender Ursachenbeleg für alle gemeldeten
+Ruckler im Zwei-PC-Spiel.
+
+Zusätzlich enthielt die Partner-Motion ausschließlich Kopien lokaler Banken.
+Ein fehlender Claire-Clip konnte dadurch beim Leon-Empfänger nicht aus
+seiner tatsächlichen Quelle geladen werden. Die neue optionale Angabe
+`motion.list` stammt ausschließlich aus der passenden aktiven nativen
+MotionBank und deren TargetMotionList-Holder. Bank-ID, Bank-Typ und Clipname
+müssen passen; mehrere unterschiedliche passende Ressourcen bleiben
+unbekannt. Es werden keine Ressourcenpfade geraten.
+
+### Sender, Transport und native Anwendung
+
+Der Sender liest höchstens 64 aktive Banken. Positive Cachetreffer mit genau
+einem Slot werden am tatsächlichen Objekt und Ressourcenpfad erneut geprüft.
+Bei mehreren Slots wird die Eindeutigkeit erneut begrenzt untersucht, weil
+ein zweiter Slot ohne Änderung der Anzahl denselben Schlüssel erhalten kann.
+Fehlende Information kann im Ein-Slot-Fall bis zur nächsten Metadatenprüfung
+unbekannt bleiben; sie wird nicht als Ressource bestätigt. Nach eigener
+Bankmutation invalidiert der Empfänger seinen Beobachtungscache.
+
+Der bestehende authentifizierte Posenkanal überträgt `motion.list`
+unverändert. Erlaubt sind höchstens 240 ASCII-Zeichen mit kanonischen
+`sectionroot/animation/player/pl00/`, `pl10/` oder `common/`-Pfaden und
+`.motlist`-Endung. Das Feld benötigt einen gültigen BankType. Absolute Pfade,
+Versionssuffixe, Traversal, Backslashes und fremde Dateitypen sind ungültig.
+Der tatsächliche Lua-Verbraucher reicht das Feld weiter und berücksichtigt
+Ressourcenwechsel auch bei unverändertem Clip. Die Regression fand einen
+zunächst noch fehlenden Weitergabeschritt vor dem Avatar und scheiterte dort
+vor der Korrektur.
+
+Der Empfänger prüft zusätzlich die zur Rollenfigur passende Quelle. Eine
+neue Liste wird ausschließlich in die eigene visuelle Motion provisorisch
+angehängt. Native Holder-, Property-, Slot- und Anzahlrücklesung müssen
+stimmen. Höchstens acht Ressourcenversuche und insgesamt 64 dynamische Slots
+sind zulässig. Fremd veränderte Slots werden nicht überschrieben. Ein nicht
+sicher rücknehmbarer Fehler beendet weitere Schreibzugriffe und entfernt
+ausschließlich den eigenen Avatar.
+
+Erst der exakte typisierte Clip, der tatsächlich gespielte Node samt
+BankType, die Phasenrücklesung und ein frischer eindeutiger nativer
+Ressourcenbeleg erlauben die Bestätigung. Dies gilt auch für Folgeclips einer
+bereits bestätigten Liste. Eine gleichnamige Default- oder andere Bank ist
+kein Ersatzbeleg. UInt32 `0xffffffff` bleibt bei typisierten Abfragen von
+der bisherigen Default-Abfrage unterscheidbar.
+
+Bei falscher Ressource, Quellenwechsel oder Ablauf des bereits vorhandenen
+Avatar-Bereitschaftsfensters wird die provisorische Bank zurückgenommen.
+Es gibt keine neue Sitzungs- oder Controllerfrist. Die zuletzt bestätigte
+Animation wird, soweit nativ rücklesbar, weiterverwendet. Eine andere Liste
+für dieselbe bereits bestätigte Bank-ID/Typ-Kombination wird vor Mutation
+abgelehnt. Dieser konservative Konfliktfall ist offen, bis reale
+Ressourcenfolgen eine sichere Ersetzungsregel belegen. Er wird nicht als
+erfolgreich synchronisierte neue Liste ausgegeben.
+
+### Evidenz und offene native Instanz
+
+Quellsuite: 608 Python-Tests und 44 Lua-Dateien erfolgreich. Der erste
+Python-Gesamtlauf eines Subagents hatte zwei Fehler durch die deaktivierte
+PowerShell-Skriptausführung. Derselbe Lauf bestand mit der bereits
+verwendeten prozesslokalen RemoteSigned-Einstellung; kein Test und kein
+Speicherschutz wurden abgeschwächt. Die Simulationen erfassen beide
+Geschichten und Rollen, falsche Namen/Pfade/Typen, Same-Tick-Ressourcenwechsel,
+partielle Setterfehler, Rollback, A→B→A-Konflikte und den tatsächlichen
+Lua-Verbraucher. Testressourcenpfade sind ausdrücklich synthetisch.
+
+Die Code- und TDB-Prüfung liefert E1/E2. Konkrete installierte Listen,
+sichtbare Laufglätte, native Übergänge und die Zwei-PC-Darstellung des neuen
+Builds benötigen E3/E4. Keine FPS-Verbesserung oder vollständige native
+Partnerfigur wird aus diesen Tests abgeleitet.
+
+Die parallele native Untersuchung fand in den geprüften Prefab-Overloads
+keine Möglichkeit, eine Figur vor Awake pro Instanz von der Survivor-
+Registrierung auszunehmen. ActorContextData enthält Controller-Schalter,
+aber keinen privaten Registrierungsmodus. Der Actor-Controller ist ein
+Timeline-Controller. Die untersuchte EMV-Referenz deaktiviert den RE2-
+Player-Spawn wegen der möglichen Entfernung der Hauptfigur. Generische
+Puppet-Typen mit eigener Engine-Netzautorität sind kein belegter Anschluss
+an den Steam-Paketpfad der Mod. Diese Befunde erklären die offene
+Implementierungsgrenze; sie beweisen nicht, dass RE2 grundsätzlich keinen
+zweiten Actor unterstützen kann.
+
+Vor einer aktiven Zusatzinstanz braucht der nächste isolierte E3-Versuch
+die objektgenaue natürliche Awake-/Registrierungs-/Kontext-/Abbaufolge und
+getrennte Player-, Pad- und Kamera-Belege. Eine sicher zugewiesene eigene
+Factory oder ein separat geprüfter Prefab ohne globale Registrierung bleibt
+der anschließende Implementierungspunkt. Ein Standby-Handle oder eine
+weitere reine Meshfigur wird nicht als fertiger nativer Gastcontroller
+ausgegeben. Fortsetzen und PR #190/#182 wurden nicht geändert; der zuletzt
+geprüfte #190-Kopf ist `db9e0bf`.
+
+Modellaufteilung: `gpt-6.2-astra/high` für die native Ursachenanalyse,
+Bankkopien und unabhängige Gegenproben, `gpt-6.1-sol/medium` für den
+Python-Vertrag, `gpt-6.2-sol/high` für die unabhängigen Transaktionsprüfungen
+und deren gezielte Korrektur. Der Koordinator verband Quelle, tatsächlichen
+Lua-Verbraucher und Avatar und prüfte den Gesamtpfad.
