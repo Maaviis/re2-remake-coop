@@ -84,15 +84,16 @@ local function native_light(lamp)
     end
     return ies,obj
 end
-local function light_status(ies,obj)
+local function light_status(ies,obj,activation_only)
     if obj:call('get_Draw')~=true then return 'ies_hidden' end
     if ies:call('get_Enabled')~=true then return 'ies_disabled' end
+    if activation_only then return 'active' end
     return ies:call('get_Lumen')>0 and 'active' or 'ies_no_lumen'
 end
 local function source_light_status(lamp)
     local ies,obj,reason=native_light(lamp)
     if not ies then return reason end
-    return light_status(ies,obj)
+    return light_status(ies,obj,true)
 end
 local function flashlight(_,condition,root)
     if condition:call('get_TakeFlashLight')~=true then return nil,'not_held' end

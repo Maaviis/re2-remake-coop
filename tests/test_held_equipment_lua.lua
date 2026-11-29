@@ -110,6 +110,13 @@ assert(sample.weapon.joint=='r_weapon' and sample.weapon.p[1]==0.125)
 assert(sample.flashlight.joint=='l_weapon' and sample.flashlight.q[4]==1 and sample.flashlight.lit)
 assert(mod.capture(player).flashlight.lit)
 assert(reported('source','active')==1,'source must report positive native readback only once')
+ies.get_Lumen=0
+assert(mod.capture(player).flashlight.lit,
+    'native switch, enabled component and visibility must survive a zero lumen readback')
+ies.get_Lumen=function() error('brightness is temporarily unavailable') end
+assert(mod.capture(player).flashlight.lit,
+    'brightness diagnostics must not override the native flashlight activation state')
+ies.get_Lumen=20
 ies.get_Enabled=false
 assert(mod.capture(player).flashlight.lit==false)
 assert(reported('source','ies_disabled')==1,'disabled IES must be distinguished from the native switch being off')
