@@ -40,6 +40,7 @@ local player=object({get_Transform=root,['getComponent(System.Type)']=function(t
     assert(t=='app.ropeway.survivor.SurvivorCondition'); return condition end})
 arm.get_ParentGameObject=player
 local spawned, lost, component_types={}, {}, {}
+local fail_cone, fail_light_readback
 local function create(name)
     local transform=object({get_ParentJoint=''})
     transform['setParent(via.Transform, System.Boolean)']=function(parent) transform.get_Parent=parent end
@@ -52,9 +53,17 @@ local function create(name)
         component_types[#component_types+1]=t
         assert(t=='via.render.Mesh' or t=='via.render.IESLight')
         if t=='via.render.IESLight' then
-            local light=object()
+            local light=object({get_Lumen=function()
+                if fail_light_readback then error('native lumen read failed') end
+                return 20
+            end})
+            obj.get_Draw=function() return obj.get_DrawSelf end
+            light.get_Enabled=function() return light.Enabled end
             for _,prop in ipairs({'Enabled','IES','Color','Intensity','Radius','Direction','UseResourceCone','Cone','Spread','UseFalloff','Falloff'}) do
-                light['set_'..prop]=function(v) light[prop]=v end
+                light['set_'..prop]=function(v)
+                    if prop=='Cone' and fail_cone then error('native cone write failed') end
+                    light[prop]=v
+                end
             end
             obj.light=light
             return light
@@ -85,12 +94,25 @@ sdk={get_tdb_version=function() return 70 end,typeof=function(t) return t end,
     end}
 Vector3f={new=function(x,y,z) return {x=x,y=y,z=z} end}
 Quaternion={new=function(w,x,y,z) return {w=w,x=x,y=y,z=z} end}
+local messages={}
+log={info=function(message) messages[#messages+1]=message end}
+local function reported(source, reason)
+    local expected='RE2_COOP_HELD_LIGHT '..source..' '..reason
+    local count=0
+    for _,message in ipairs(messages) do
+        if message==expected then count=count+1 end
+    end
+    return count
+end
 local mod=dofile(file)
 local sample=assert(mod.capture(player))
 assert(sample.weapon.joint=='r_weapon' and sample.weapon.p[1]==0.125)
 assert(sample.flashlight.joint=='l_weapon' and sample.flashlight.q[4]==1 and sample.flashlight.lit)
+assert(mod.capture(player).flashlight.lit)
+assert(reported('source','active')==1,'source must report positive native readback only once')
 ies.get_Enabled=false
 assert(mod.capture(player).flashlight.lit==false)
+assert(reported('source','ies_disabled')==1,'disabled IES must be distinguished from the native switch being off')
 arm.get_IsEquiped=false
 assert(not mod.capture(player).weapon)
 arm.get_IsEquiped=true
@@ -126,10 +148,36 @@ ies.get_IES=object()
 ies.get_Color,ies.get_Intensity,ies.get_Radius,ies.get_Direction=unit,1,11,{x=0,y=0,z=1}
 ies.get_UseResourceCone,ies.get_Cone,ies.get_Spread=true,0.6,0.25
 ies.get_UseFalloff,ies.get_Falloff=true,1
+local observation={flashlight=sample.flashlight}
+ies_obj.get_Transform.get_Parent=root
+visual:update(root,observation,true,player)
+visual:update(root,observation,true,player)
+local shell=spawned[#spawned]
+assert(shell.get_DrawSelf and reported('receiver','template_attachment_mismatch')==1,
+    'a receiver template with a different native parent must leave the shell visible and report the attachment once')
+ies_obj.get_Transform.get_Parent=lamp_transform
+fail_cone=true
+visual:update(root,observation,true,player)
+visual:update(root,observation,true,player)
+assert(shell.get_DrawSelf and not lost[shell] and lost[spawned[#spawned]]
+    and reported('receiver','configure_Cone_failed')==1,
+    'a failed optional light write must clean the emitter, preserve the shell and report the property once')
+fail_cone=false
+fail_light_readback=true
+visual:update(root,observation,true,player)
+local light_with_failed_readback=spawned[#spawned]
+assert(light_with_failed_readback.light.Enabled and not lost[light_with_failed_readback]
+    and reported('receiver','readback_failed')==1,
+    'native readback failure must leave the successfully enabled emitter alive')
+sample.flashlight.lit=false
+visual:update(root,observation,true,player)
+sample.flashlight.lit=true
+fail_light_readback=false
 visual:update(root,{flashlight=sample.flashlight},true,player)
 local beam=spawned[#spawned]
 assert(beam.light.Enabled and beam.light.IES==ies.get_IES and beam.light.Radius==11)
-assert(beam.get_Transform.get_Parent==spawned[#spawned-1].get_Transform)
+assert(reported('receiver','active')==1,'receiver must distinguish an enabled and emitting light')
+assert(beam.get_Transform.get_Parent==shell.get_Transform)
 sample.flashlight.lit=false
 visual:update(root,{flashlight=sample.flashlight},true,player)
 assert(beam.light.Enabled==false,'torch switch off must disable its projected light')
@@ -137,5 +185,5 @@ sample.flashlight.lit=true
 visual:update(root,{flashlight=sample.flashlight},false,player)
 assert(beam.light.Enabled==false,'hidden avatar must not illuminate the room')
 visual:clear()
-assert(lost[beam] and lost[spawned[#spawned-1]])
+assert(lost[beam] and lost[shell])
 print('Held equipment: native resource pairs, joint ownership, torch state, visual lifetime and holster verified')

@@ -20,6 +20,17 @@ ENGINE_DETAIL = {
     "CAMPAIGN_POSE": r"[a-z_]{1,64}",
     "CAMPAIGN_AVATAR": r"[a-z_]{1,64}",
     "GUEST_EQUIPMENT": r"[a-z_]{1,64}",
+    "HELD_LIGHT": (
+        r"(?:source (?:active|switch_off|not_held|lamp_unavailable|controller_unavailable|survivor_unavailable|"
+        r"native_read_failed|shell_(?:resources_mismatch|hidden|attachment_mismatch|pose_invalid)|"
+        r"ies_(?:unavailable|binding_mismatch|hidden|disabled|no_lumen|read_failed))"
+        r"|receiver (?:active|ies_(?:hidden|disabled|no_lumen)|readback_failed|"
+        r"template_(?:lamp_unavailable|shell_resources_mismatch|controller_unavailable|attachment_mismatch|"
+        r"profile_unavailable|read_failed|ies_(?:unavailable|binding_mismatch))|"
+        r"emitter_(?:create|attach|draw)_failed|component_create_failed|switch_(?:on|off)_failed|"
+        r"configure_(?:IES|Color|Intensity|Radius|Direction|UseResourceCone|Cone|Spread|UseFalloff|Falloff)_failed|"
+        r"remote_(?:sample_unavailable|attachment_unavailable|switch_off)|shell_(?:pending|update_failed)|avatar_hidden))"
+    ),
     "NATIVE_SAVE_GUARD": r"(?:(?:campaign_lost|active=[01] reason)=[a-z_]{1,64}|status export failed)",
     "STEAM_LOBBY": (r"(?:revoke_campaign=[a-z_]{1,64}|requested invite dialog|guest membership ended|"
                     r"Steam user is offline|Steam lobby request failed|Steam join failed response=\d{1,4}|"

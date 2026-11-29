@@ -75,6 +75,25 @@ class DiagnosticTests(unittest.TestCase):
             with self.assertRaises(v1.ProtocolError):
                 v1.encode({**packet, 'records': bad}, steam_pose=True)
 
+    def test_held_light_forwards_only_known_guest_light_statuses(self):
+        stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+        statuses = ['source active', 'source ies_binding_mismatch',
+                    'receiver configure_Cone_failed', 'receiver readback_failed']
+        with self.guest.engine.open('a') as log:
+            for detail in [*statuses, 'source private_identifier',
+                           'receiver configure_Cone_failed C:/Users/private_name/re2',
+                           'receiver configure_PrivateHistory_failed']:
+                print(f'[{stamp}] [REFramework] [info] RE2_COOP_HELD_LIGHT {detail}', file=log)
+        self.guest.tick(self.pipe, self.scope, {}, None, 1)
+        packet = self.pipe.send.call_args.args[0]
+        wire_packet = v1.encode(packet, steam_pose=True)
+        self.host.tick(self.pipe, self.scope, {}, v1.decode(wire_packet, steam_pose=True), 1)
+        details = [row['detail'] for row in self.read_host()
+                   if row['role'] == 'Gast' and row['component'] == 'HELD_LIGHT']
+        self.assertEqual(details, [f'info {status}' for status in statuses])
+        for private in (b'private_identifier', b'private_name', b'PrivateHistory'):
+            self.assertNotIn(private, wire_packet)
+
     def test_diagnostic_send_error_preserves_buffered_gameplay(self):
         pipe = SteamPipe(42)
         pipe.epoch = b'epoch001'

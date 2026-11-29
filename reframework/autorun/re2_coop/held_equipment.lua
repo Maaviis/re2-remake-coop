@@ -5,6 +5,16 @@ local assets = {
     weapon = {'wp0000/wp0000_VP70.mesh','wp0000/wp0000_VP70.mdf2'},
     flashlight = {'wp4530/wp4530_FlashLight.mesh','wp4530/wp4530_mat.mdf2'},
 }
+local function light_reporter(direction)
+    local last_reason
+    return function(reason)
+        if reason == last_reason then return end
+        last_reason = reason
+        log.info('RE2_COOP_HELD_LIGHT '..direction..' '..reason)
+    end
+end
+local report_source_light=light_reporter('source')
+
 local function equal(a,b)
     return a and b and a:get_address()==b:get_address()
 end
@@ -65,29 +75,42 @@ local function weapon(player,condition,root)
 end
 local function native_light(lamp)
     local controller=component(lamp,'app.ropeway.FlashLight')
-    local ies=controller and controller:call('get_IESLight')
-    local obj=ies and ies:call('get_GameObject')
-    if obj and equal(obj,controller:call('get_IESLightGameObject')) then return ies,obj end
+    if not controller then return nil,nil,'controller_unavailable' end
+    local ies=controller:call('get_IESLight')
+    if not ies then return nil,nil,'ies_unavailable' end
+    local obj=ies:call('get_GameObject')
+    if not obj or not equal(obj,controller:call('get_IESLightGameObject')) then
+        return nil,nil,'ies_binding_mismatch'
+    end
+    return ies,obj
 end
-local function light_is_on(lamp)
-    local ies,obj=native_light(lamp)
-    return ies~=nil and obj:call('get_Draw')==true and ies:call('get_Enabled')==true and ies:call('get_Lumen')>0
+local function light_status(ies,obj)
+    if obj:call('get_Draw')~=true then return 'ies_hidden' end
+    if ies:call('get_Enabled')~=true then return 'ies_disabled' end
+    return ies:call('get_Lumen')>0 and 'active' or 'ies_no_lumen'
+end
+local function source_light_status(lamp)
+    local ies,obj,reason=native_light(lamp)
+    if not ies then return reason end
+    return light_status(ies,obj)
 end
 local function flashlight(_,condition,root)
-    if condition:call('get_TakeFlashLight')~=true then return end
+    if condition:call('get_TakeFlashLight')~=true then return nil,'not_held' end
     local lamp=condition:call('get_FlashLight')
-    local mesh=lamp and component(lamp,'via.render.Mesh')
-    if not stock_mesh(mesh,'flashlight') or not visible_mesh(mesh) then return end
+    if not lamp then return nil,'lamp_unavailable' end
+    local mesh=component(lamp,'via.render.Mesh')
+    if not stock_mesh(mesh,'flashlight') then return nil,'shell_resources_mismatch' end
+    if not visible_mesh(mesh) then return nil,'shell_hidden' end
     local t=lamp:call('get_Transform')
     if not equal(t:call('get_Parent'),root) or t:call('get_ParentJoint')~='l_weapon'
-        or not root:call('getJointByName','l_weapon') then return end
-    local lit=false
+        or not root:call('getJointByName','l_weapon') then return nil,'shell_attachment_mismatch' end
+    local reason='switch_off'
     if condition:call('get_OnFlashLight')==true then
-        local ok,on=pcall(light_is_on,lamp)
-        lit=ok and on==true
+        local ok,status=pcall(source_light_status,lamp)
+        reason=ok and status or 'ies_read_failed'
     end
     return {joint='l_weapon',p=vector(t:call('get_LocalPosition')),q=rotation(t:call('get_LocalRotation')),
-        s=vector(t:call('get_LocalScale')),lit=lit}
+        s=vector(t:call('get_LocalScale')),lit=reason=='active'},reason
 end
 local readers={weapon=weapon,flashlight=flashlight}
 -- Only compare the fields that the pose protocol carries. JSON object key order
@@ -112,16 +135,24 @@ function M.capture(player)
     if not player or sdk.get_tdb_version()~=70 then return end
     local ok,condition=pcall(component,player,'app.ropeway.survivor.SurvivorCondition')
     local found,root=pcall(player.call,player,'get_Transform')
-    if not ok or not condition or not found or not root then return end
+    if not ok or not condition or not found or not root then
+        report_source_light('survivor_unavailable')
+        return
+    end
     local sample={}
     for slot,read in pairs(readers) do
-        local seen,value=pcall(read,player,condition,root)
+        local seen,value,reason=pcall(read,player,condition,root)
         if seen and valid(slot,value) then
             -- Keep two fully equipped actors inside the existing Steam snapshot budget.
             for _,key in ipairs({'p','q','s'}) do
                 for i,n in ipairs(value[key]) do value[key][i]=math.floor(n*100000+0.5)/100000 end
             end
             if valid(slot,value) then sample[slot]=value end
+        end
+        if slot=='flashlight' then
+            if not seen then reason='native_read_failed'
+            elseif value and not sample[slot] then reason='shell_pose_invalid' end
+            report_source_light(reason)
         end
     end
     return sample
@@ -142,13 +173,15 @@ end
 local function light_template(player)
     local condition=player and component(player,'app.ropeway.survivor.SurvivorCondition')
     local lamp=condition and condition:call('get_FlashLight')
-    if not lamp or not stock_mesh(component(lamp,'via.render.Mesh'),'flashlight') then return end
-    local ies,obj=native_light(lamp)
+    if not lamp then return nil,'template_lamp_unavailable' end
+    if not stock_mesh(component(lamp,'via.render.Mesh'),'flashlight') then return nil,'template_shell_resources_mismatch' end
+    local ies,obj,reason=native_light(lamp)
+    if not ies then return nil,'template_'..reason end
     local transform=obj and obj:call('get_Transform')
     if not transform or not equal(transform:call('get_Parent'),lamp:call('get_Transform'))
-        or transform:call('get_ParentJoint')~='' then return end
+        or transform:call('get_ParentJoint')~='' then return nil,'template_attachment_mismatch' end
     local profile=ies:call('get_IES')
-    if not profile then return end
+    if not profile then return nil,'template_profile_unavailable' end
     return {ies=ies,profile=profile,p=vector(transform:call('get_LocalPosition')),q=rotation(transform:call('get_LocalRotation')),
         s=vector(transform:call('get_LocalScale'))}
 end
@@ -159,6 +192,7 @@ function M.new()
     local create=assert(definition:get_method('create(System.String)'))
     local destroy=assert(definition:get_method('destroy(via.GameObject)'))
     local parts={}
+    local report_remote_light=light_reporter('receiver')
     local function remove(obj)
         if sdk.is_managed_object(obj) then
             pcall(obj.call,obj,'set_DrawSelf',false)
@@ -177,31 +211,54 @@ function M.new()
     end
     local function update_beam(part,lit,player)
         if not lit then
+            part.beam_stage='switch_off'
             if part.light then part.light:call('set_Enabled',false) end
+            part.light_checked_at=nil
             return
         end
         if not part.light then
-            local tpl=light_template(player)
-            if not tpl then return end
+            part.beam_stage='template_read'
+            local tpl,reason=light_template(player)
+            if not tpl then return reason end
+            part.beam_stage='emitter_create'
             part.emitter=assert(create:call(nil,'RE2CoopHeldLight'))
             part.emitter:call('set_DrawSelf',false)
+            part.beam_stage='emitter_attach'
             local transform=part.emitter:call('get_Transform')
             transform:call('setParent(via.Transform, System.Boolean)',part.transform,false)
             set_local(transform,tpl.p,tpl.q,tpl.s)
+            part.beam_stage='component_create'
             local light=assert(part.emitter:call('createComponent(System.Type)',sdk.typeof('via.render.IESLight')))
+            part.beam_stage='configure_IES'
             light:call('set_Enabled',false)
             light:call('set_IES',tpl.profile)
             for _,prop in ipairs({'Color','Intensity','Radius','Direction','UseResourceCone','Cone','Spread','UseFalloff','Falloff'}) do
+                part.beam_stage='configure_'..prop
                 light:call('set_'..prop,tpl.ies:call('get_'..prop))
             end
             part.light=light
+            part.beam_stage='emitter_draw'
             part.emitter:call('set_DrawSelf',true)
         end
+        part.beam_stage='switch_on'
         part.light:call('set_Enabled',true)
+        -- Native draw and lumen can settle after the emitter is created.
+        local now=os.time()
+        if part.light_checked_at~=now then
+            part.light_checked_at=now
+            local ok,status=pcall(light_status,part.light,part.emitter)
+            return ok and status or 'readback_failed'
+        end
     end
     local function update_part(slot,parent,data,visible,player)
         local part=parts[slot]
-        if not valid(slot,data) or not parent or not parent:call('getJointByName',data.joint) then clear(slot); return end
+        if not valid(slot,data) or not parent or not parent:call('getJointByName',data.joint) then
+            clear(slot)
+            if slot=='flashlight' then
+                report_remote_light(not data and 'remote_sample_unavailable' or 'remote_attachment_unavailable')
+            end
+            return
+        end
         if part and (not equal(part.parent,parent) or part.joint~=data.joint) then clear(slot); part=nil end
         if not part then
             if not visible then return end
@@ -223,18 +280,27 @@ function M.new()
         local draw=visible==true and part.mesh:call('get_MeshReady')==true and part.mesh:call('get_MaterialReady')==true
         part.obj:call('set_DrawSelf',draw)
         if slot=='flashlight' then
-            local ok=pcall(update_beam,part,draw and data.lit,player)
-            if not ok and part.emitter then
-                remove(part.emitter)
-                part.emitter,part.light=nil,nil
+            local ok,reason=pcall(update_beam,part,draw and data.lit,player)
+            if not ok then
+                reason=part.beam_stage..'_failed'
+                if part.emitter then remove(part.emitter) end
+                part.emitter,part.light,part.light_checked_at=nil,nil,nil
+            elseif not draw then
+                reason=visible==true and 'shell_pending' or 'avatar_hidden'
+            elseif not data.lit then
+                reason='remote_switch_off'
             end
+            if reason then report_remote_light(reason) end
         end
     end
     return {
         update=function(_,parent,observation,visible,player)
             for slot in pairs(assets) do
                 local data=type(observation)=='table' and observation[slot] or nil
-                if not pcall(update_part,slot,parent,data,visible,player) then clear(slot) end
+                if not pcall(update_part,slot,parent,data,visible,player) then
+                    clear(slot)
+                    if slot=='flashlight' then report_remote_light('shell_update_failed') end
+                end
             end
         end,
         clear=function() clear('weapon'); clear('flashlight') end,
