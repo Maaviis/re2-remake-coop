@@ -3,6 +3,7 @@ if reframework:get_game_name() ~= 're2' or sdk.get_tdb_version() ~= 70 then retu
 local test_peer = require('re2_coop.cutscene_test_peer')
 local campaign = require('re2_coop.campaign_pose_scope')
 local renderer = require('re2_coop.campaign_avatar')
+local motion_identity = require('re2_coop.motion_identity')
 local motion_type
 local avatar, context, status, hide_at
 local clearing = false
@@ -44,6 +45,7 @@ local function read_pose(player, area)
     if not transform or not node then return end
     local clip = {bank=node:call('get_MotionBankID'),id=node:call('get_MotionID'),
         name=node:call('get_MotionName'),frame=node:call('get_Frame'),end_frame=node:call('get_EndFrame')}
+    clip.bank_type = motion_identity.read_bank_type(node)
     if not renderer.valid_motion(clip) then return end
     local p,q = transform:get_position(),transform:get_rotation()
     if not p or not q then return end

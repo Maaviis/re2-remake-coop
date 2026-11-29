@@ -1,5 +1,7 @@
 local script = 'reframework/autorun/re2_coop/campaign_avatar.lua'
+local native_motion_type = dofile('tests/motion_identity_fixture.lua')
 local exact = 'pl00_0160_KFF_Gazing_Idle_F_Loop'
+local stock_idle = 'pl00_0160_OFF_Gazing_Idle_F_Loop'
 
 local function fixture(scenario, preview)
     local f = {now=100, clock=1, ready=true, drawn=true, created=0, destroyed=0, changes=0, paths={}, banks={},
@@ -25,17 +27,22 @@ local function fixture(scenario, preview)
     local node = {call=function(_, name)
         if name=='get_MotionBankID' then return 1000 end
         if name=='get_MotionID' then return f.motion_id or 160 end
+        if name=='get_MotionBankType' then return (f.node_type_mismatch and f.bank_type==5 and 9 or f.bank_type) & 0xffffffff end
         assert(name=='get_MotionName')
+        if f.variant_names then return f.variant_names[f.bank_type] end
         if f.variant and f.bank_type~=4 then return 'wrong_native_variant' end
         return f.clip_name or exact
     end}
     local layer = {get_address=function() return 22 end, call=function(_, name, a, b, c, frames, mode, curve)
         if name=='set_LocalBankType' then f.bank_type=a
         elseif name=='changeMotion(System.UInt32, System.UInt32, System.Single)' then
-            assert(a==1000 and b==160 and c==0.0)
+            assert(a==1000 and b==160 and (c==0.0 or (f.allow_positioned_transition and c>0.0)))
+            f.start_frame=c
             f.changes=f.changes+1
         elseif name=='changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)' then
-            assert(a==1000 and (b==160 or b==f.extra_motion) and c==0.0 and frames>0 and mode==2 and curve==1)
+            assert(a==1000 and (b==160 or b==f.extra_motion)
+                and (c==0.0 or (f.allow_positioned_transition and c>0.0)) and frames>0 and mode==2 and curve==1)
+            f.start_frame=c
             f.blends=(f.blends or 0)+1
             f.changes=f.changes+1
         elseif name=='get_HighestWeightMotionNode' then return node
@@ -51,12 +58,12 @@ local function fixture(scenario, preview)
             assert(name=='set_BlendRate' or name=='setup()')
         end
     end}
-    local bank = {call=function(_, name)
+    local function active_bank(kind) return {call=function(_, name)
         if name=='get_BankID' then return 1000 end
         assert(name=='get_BankType')
-        return 4
-    end}
-    local owned_motion = {get_address=function() return 20 end, call=function(_, name, a, b, c)
+        return kind
+    end} end
+    local owned_motion = {get_address=function() return 20 end, call=function(_, name, a, b, c, d)
         if name=='set_JointMap' then assert(a==joints)
         elseif name=='set_TargetBankType' then assert(a==31)
         elseif name=='set_MotionBankAsset' then assert(a==resource)
@@ -72,9 +79,22 @@ local function fixture(scenario, preview)
             f.motion_lookups=(f.motion_lookups or 0)+1
             return a==1000 and (b==160 or b==f.extra_motion)
         elseif name=='hasMotion(System.UInt32, System.UInt32, System.Int32)' then
-            return f.variant and a==1000 and b==160 and c==4
-        elseif name=='getActiveMotionBankCount' then return f.variant and 1 or 0
-        elseif name=='getActiveMotionBank(System.UInt32)' then assert(a==0); return bank
+            return a==1000 and b==160 and ((f.variant and c==4) or (f.variant_names and f.variant_names[c]~=nil))
+        elseif name=='getActiveMotionBankCount' then
+            return f.active_bank_types and #f.active_bank_types or (f.variant and 1 or 0)
+        elseif name=='getActiveMotionBank(System.UInt32)' then
+            return active_bank(f.active_bank_types and f.active_bank_types[a+1] or 4)
+        elseif name=='getMotionInfo(System.UInt32, System.Int32, System.UInt32, via.motion.MotionInfo)' then
+            assert(f.ready and d.initialized and a==1000 and c==160,
+                'native metadata queried before the owned motion was ready')
+            if f.fail_motion_info then error('native motion metadata is not yet readable') end
+            d.name=f.variant_names[b]
+            return d.name~=nil
+        elseif name=='getMotionInfo(System.UInt32, System.UInt32, via.motion.MotionInfo)' then
+            assert(f.ready and c.initialized and a==1000 and b==160,
+                'native metadata queried before the owned motion was ready')
+            c.name=f.variant_names[-1]
+            return c.name~=nil
         elseif name=='setupMotionBank()' then f.bank_setups=(f.bank_setups or 0)+1
         else assert(name=='setLayerCount(System.UInt32)') end
     end}
@@ -136,8 +156,12 @@ local function fixture(scenario, preview)
         end}
         return part.object
     end
-    local env = setmetatable({
+    local env
+    env = setmetatable({
         require=function(name)
+            if name=='re2_coop.motion_identity' then
+                return assert(loadfile('reframework/autorun/re2_coop/motion_identity.lua','t',env))()
+            end
             assert(name=="re2_coop.held_equipment")
             return {new=function() return {
                 update=function(_, parent, gear, visible, source)
@@ -151,6 +175,8 @@ local function fixture(scenario, preview)
             get_tdb_version=function() return 70 end,
             typeof=function(name) return name end,
             find_type_definition=function(kind)
+                local definition=native_motion_type(kind, f.motion_metadata)
+                if definition then return definition end
                 if kind=='via.motion.InterpolationMode' or kind=='via.motion.InterpolationCurve' then
                     return {get_field=function(_, key)
                         assert(key=='CrossFade' or key=='Smooth')
@@ -196,6 +222,15 @@ local function fixture(scenario, preview)
                 f.paths[#f.paths+1]=path
                 if path==f.missing_resource then return nil end
                 return {create_holder_global=function() return path end}
+            end,
+            create_instance_global=function(name)
+                assert(name=='via.motion.MotionInfo' and f.ready)
+                f.motion_infos=(f.motion_infos or 0)+1
+                return {call=function(self, method)
+                    if method=='.ctor()' then self.initialized=true; return end
+                    assert(method=='get_MotionName' and self.initialized)
+                    return self.name
+                end}
             end,
             create_instance=function(name)
                 assert(name=='via.motion.DynamicMotionBank')
@@ -622,6 +657,136 @@ do
     assert(f.update() and f.drawn)
     f.pose.motion.id=9000
     assert(f.update() and f.drawn and f.changes==2)
+end
+
+do
+    local f=fixture(0)
+    local wire_type, native_type = 0x80000004, -0x7ffffffc
+    f.active_bank_types = {5, wire_type}
+    f.variant_names = {[-1]='wrong_native_variant', [5]=exact, [native_type]=exact}
+    f.pose.motion.bank_type, f.pose.observer_run_id = wire_type, 'variant-run'
+    f.update()
+    f.update()
+    assert(f.bank_type==native_type and f.changes==1,
+        'the source bank type must win over the default collision and other equal names')
+    assert(f.update() and f.drawn)
+
+    f.pose.motion.bank_type, f.pose.observer_sequence, f.clock = 5, 2, 1.05
+    assert(f.update() and f.bank_type==5 and f.blends==1 and f.changes==2,
+        'a new bank type with the same motion name must transition through native blending')
+    f.pose.motion.bank_type, f.pose.observer_sequence, f.clock = wire_type, 1, 1.06
+    local visible, reason=f.update()
+    assert(visible and reason=='stale_pose' and f.bank_type==5 and f.changes==2,
+        'an old bank type cannot restart a rapid blend')
+    f.pose.motion.bank_type, f.pose.observer_sequence, f.clock = 5, 2, 1.07
+    assert(f.update() and f.drawn)
+
+    f.pose.motion.name, f.pose.motion.bank_type = 'absent_requested_clip', 7
+    f.pose.observer_sequence, f.clock = 3, 1.1
+    visible, reason=f.update()
+    assert(visible and reason=='clip_unavailable_using_previous' and f.drawn and f.changes==2 and f.bank_type==5,
+        'a different native clip with the same numeric IDs must leave the verified motion playing')
+    assert(f.motion_infos==1, 'an owned avatar must reuse its Lua-tracked native lookup object')
+end
+
+do
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[-1]='wrong_default_clip', [4]='wrong_same_type_clip', [5]=exact}
+    f.pose.motion.bank_type = 4
+    f.update()
+    f.update()
+    assert(f.bank_type==5 and f.changes==1 and f.update() and f.drawn,
+        'the renderer may use a different receiver type when native metadata proves the same clip')
+end
+
+for _, exact_available in ipairs({false,true}) do
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[-1]=exact, [4]=exact, [5]=exact_available and stock_idle or nil}
+    f.pose.motion.bank_type, f.pose.motion.name = 4, stock_idle
+    f.update()
+    f.update()
+    assert(f.update() and f.drawn and f.changes==1 and f.bank_type==(exact_available and 5 or 4),
+        'the previously verified stock idle fallback must still render, after exact native names are exhausted')
+end
+
+do
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[-1]='different_default', [4]=exact, [5]='requested_walk_loop'}
+    f.pose.motion.bank_type = 4
+    f.update()
+    f.update()
+    assert(f.update() and f.drawn)
+
+    f.pose.motion.bank_type, f.pose.motion.name, f.pose.observer_sequence = 5, 'requested_walk_loop', 2
+    f.fail_motion_info, f.clock = true, 1.05
+    local visible, reason = f.update()
+    assert(visible and reason=='clip_metadata_pending' and f.drawn and f.changes==1,
+        'a transient native lookup failure must preserve the verified clip and avatar')
+    f.fail_motion_info, f.clock = false, 2.1
+    assert(f.update() and f.drawn and f.bank_type==5 and f.changes==2 and f.blends==1)
+end
+
+do
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[4]=exact, [5]='requested_walk_loop'}
+    f.pose.motion.bank_type = 4
+    f.pose.equipment = {weapon={joint='r_weapon'}}
+    f.allow_positioned_transition = true
+    f.update()
+    f.update()
+    assert(f.update() and f.drawn)
+
+    f.pose.motion.bank_type, f.pose.motion.name, f.pose.observer_sequence = 5, 'requested_walk_loop', 2
+    f.node_type_mismatch, f.clock, f.frame = true, 1.05, 36
+    assert(f.update() and f.drawn and f.bank_type==5)
+    f.clock=1.1
+    assert(f.update() and f.bank_type==5, 'an unconfirmed transition is allowed its native blend window')
+    for _, at in ipairs({1.3, 1.35, 1.4}) do
+        f.clock=at
+        assert(f.update() and f.drawn and f.held==f.pose.equipment)
+    end
+    assert(f.bank_type==4 and f.changes==3 and f.start_frame==36,
+        'a type-mismatched native readback must restore the verified clip at its prior frame once')
+
+    for _, at in ipairs({1.45, 2.6, 5}) do
+        f.clock=at
+        local visible, reason=f.update()
+        assert(visible and reason=='clip_readback_rejected_using_previous' and f.drawn and f.bank_type==4
+            and f.changes==3 and f.held==f.pose.equipment and f.destroyed==0,
+            'repeated rejected samples must preserve verified playback, the actor and held equipment')
+    end
+end
+
+do
+    local f=fixture(0)
+    f.active_bank_types, f.variant_names = {5}, {[5]=exact}
+    f.pose.motion.bank_type = 5
+    f.allow_positioned_transition = true
+    f.update()
+    f.update()
+    assert(f.update() and f.drawn and f.frame==50)
+
+    f.node_type_mismatch, f.pose.observer_sequence = true, 2
+    for _, at in ipairs({1.1, 1.15, 1.2}) do
+        f.clock=at
+        assert(f.update() and f.drawn)
+    end
+    assert(f.changes==2 and f.start_frame==50,
+        'a previously verified typed clip that drifts in place must get one phased restoration attempt')
+    f.clock=1.5
+    local visible, reason=f.update()
+    assert(visible and reason=='clip_rollback_unverified' and f.changes==2 and f.drawn)
+    f.node_type_mismatch, f.clock = false, 1.55
+    visible, reason=f.update()
+    assert(visible and reason=='clip_readback_rejected_using_previous' and f.changes==2)
+    f.node_type_mismatch, f.clock = true, 1.6
+    visible, reason=f.update()
+    assert(visible and reason=='clip_rollback_unverified' and f.changes==2 and f.drawn,
+        'a later drift must withdraw verified status without replaying the same restoration')
 end
 
 for _, role in ipairs({'H','G'}) do

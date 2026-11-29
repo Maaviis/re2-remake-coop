@@ -1,4 +1,5 @@
 -- Run from the repository root with Lua 5.4.
+local native_motion_type = dofile('tests/motion_identity_fixture.lua')
 local function new_observer()
     local fixture = {
         now = 100,
@@ -22,7 +23,8 @@ local function new_observer()
         if method == "get_HighestWeightMotionNode" then
             return {call = function(_, field)
                 if field == "get_MotionName" then return fixture.motion.name end
-                local keys = {get_MotionBankID="bank", get_MotionID="id", get_Frame="frame", get_EndFrame="end_frame"}
+                local keys = {get_MotionBankID="bank", get_MotionID="id", get_MotionBankType="bank_type",
+                    get_Frame="frame", get_EndFrame="end_frame"}
                 return (fixture.node_motion or fixture.motion)[assert(keys[field])]
             end}
         end
@@ -59,6 +61,9 @@ local function new_observer()
     local env
     env = setmetatable({
         require = function(name)
+            if name == 're2_coop.motion_identity' then
+                return assert(loadfile('reframework/autorun/re2_coop/motion_identity.lua','t',env))()
+            end
             if name == 're2_coop.sample_clock' then
                 local module=dofile('reframework/autorun/re2_coop/sample_clock.lua')
                 return {new=function(interval)
@@ -83,7 +88,7 @@ local function new_observer()
                 assert(name == "via.SceneManager")
                 return {}
             end,
-            find_type_definition = function(name) return name end,
+            find_type_definition = function(name) return native_motion_type(name) or name end,
             call_native_func = function(_, name, method)
                 assert(name == "via.SceneManager" and method == "get_CurrentScene")
                 return {get_address = function() return fixture.scene_address or 20 end}
@@ -218,10 +223,11 @@ local cases = {
             string.rep("c", 32), string.rep("d", 32)
         fixture.native_area = {scenario = 1, map = 112, area = 5}
         fixture.motion = {bank=1,id=160,name="same_native_clip",frame=40,end_frame=120}
-        fixture.node_motion = {bank=1000,id=160,frame=6,end_frame=48}
+        fixture.node_motion = {bank=1000,id=160,bank_type=0x80000004,frame=6,end_frame=48}
         sample(fixture)
         assert(fixture.written[1].campaign_attempt_id == nil)
-        assert(fixture.written[1].motion.bank == 1 and fixture.written[1].motion.frame == 40)
+        assert(fixture.written[1].motion.bank == 1 and fixture.written[1].motion.frame == 40
+            and fixture.written[1].motion.bank_type == nil)
         fixture.guard = {schema=1, at=fixture.now, active=true, protection_active=true, in_title=false, has_player=true,
             load_phase="scene_loaded", load_error="", policy_id=id, load_request_id=id, guard_run_id="guard-run",
             protection={game_pid=123, run_id=run},
@@ -245,6 +251,8 @@ local cases = {
         assert(fixture.written[2].campaign_area.map == 112 and fixture.written[2].campaign_local_context.scene == "20")
         assert(fixture.written[2].motion.bank == 1000 and fixture.written[2].motion.frame == 6
             and fixture.written[2].motion.end_frame == 48)
+        assert(fixture.written[2].motion.bank_type == 0x80000004,
+            "the scoped sample must carry the source node's full unsigned bank type")
         local release = fixture.guard
         fixture.guard = nil
         sample(fixture)

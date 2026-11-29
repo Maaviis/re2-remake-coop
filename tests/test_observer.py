@@ -95,6 +95,23 @@ class ObserverTests(unittest.TestCase):
                   self.assertRaisesRegex(ValueError, "invalid motion")):
                 read_sample("observer.json")
 
+    def test_scoped_motion_bank_type_survives_forwarding_as_an_unsigned_integer(self):
+        motion = {"bank": 1000, "id": 160, "name": "pl00_0160_OLF_Gazing_Idle_F_Loop",
+                  "frame": 10.5, "end_frame": 2560.0, "bank_type": 0x80000004}
+        sample = {**SAMPLE, "available": True, "observed_at": int(time.time()),
+                  "campaign_attempt_id": "a" * 32, "motion": motion}
+        with patch.object(Path, "read_text", return_value=json.dumps(sample)):
+            parsed = read_sample("observer.json")
+        with running_server(1) as server:
+            forward_sample(server.server_address[1], "leon", parsed, protocol_version=1)
+            self.assertEqual(server.host_state.state["players"]["leon"]["motion"], motion)
+        for invalid in (None, True, -1, 0x100000000, 4.5, "4"):
+            invalid_sample = {**sample, "motion": {**motion, "bank_type": invalid}}
+            with (self.subTest(invalid=invalid),
+                  patch.object(Path, "read_text", return_value=json.dumps(invalid_sample)),
+                  self.assertRaisesRegex(ValueError, "invalid motion")):
+                read_sample("observer.json")
+
     def test_rejects_invalid_presence_metadata(self):
         for extra in ({"available": True, "observed_at": 10**400},
                       {"available": True, "observed_at": True}, {"available": True},

@@ -1,6 +1,7 @@
 -- Animate an owned visual object from the local campaign's installed motion banks.
 local M = {}
 local held = require("re2_coop.held_equipment")
+local motion_identity = require("re2_coop.motion_identity")
 local root = "SectionRoot/Character/Player/"
 local character_assets = {
     [0] = {folder = "pl0000", body = "pl0001", head = "pl0050", hair = "pl0070"},
@@ -26,13 +27,14 @@ end
 
 function M.valid_motion(value)
     return type(value) == "table" and uint32(value.bank) and uint32(value.id)
+        and (value.bank_type == nil or uint32(value.bank_type))
         and type(value.name) == "string" and #value.name <= 128 and value.name:match("^[%w_%-]+$") ~= nil
         and finite(value.frame) and finite(value.end_frame) and value.end_frame > 0
         and value.frame >= 0 and value.frame <= value.end_frame
 end
 
 local function same_clip(a, b)
-    return a and a.bank == b.bank and a.id == b.id and a.name == b.name
+    return a and a.bank == b.bank and a.id == b.id and a.name == b.name and a.bank_type == b.bank_type
 end
 
 local function holder(kind, path)
@@ -87,15 +89,23 @@ local function configure_banks(motion, source)
     motion:call("setupMotionBank()")
 end
 
-local function matches_node(motion, selected)
-    if not motion or motion:call("get_MotionBankID") ~= selected.bank
-        or motion:call("get_MotionID") ~= selected.id then return false end
-    local name = motion:call("get_MotionName")
-    if name == selected.name then return true end
+local function compatible_idle_name(selected, name)
     -- The installed BareHand bank resolves this observed Leon idle to its KFF variant.
     return selected.bank == 1000 and selected.id == 160
         and selected.name == "pl00_0160_OFF_Gazing_Idle_F_Loop"
         and name == "pl00_0160_KFF_Gazing_Idle_F_Loop"
+end
+
+local function matches_node(motion, selected, local_bank_type, native_name)
+    if not motion or motion:call("get_MotionBankID") ~= selected.bank
+        or motion:call("get_MotionID") ~= selected.id then return false end
+    local name = motion:call("get_MotionName")
+    if selected.bank_type ~= nil then
+        if name ~= native_name then return false end
+        if local_bank_type == -1 then return true end
+        return motion_identity.read_bank_type(motion) == (local_bank_type & 0xffffffff)
+    end
+    return name == selected.name or compatible_idle_name(selected, name)
 end
 
 local function continuous_loop(name)
@@ -127,15 +137,16 @@ local function align(state, selected, smooth)
             correction = math.max(-max_speed_correction, math.min(max_speed_correction, error_frames / end_frame * 2))
         end
         set_playback_speed(state, 1 + correction)
-        return true
+        return true, math.max(0, math.min(end_frame, frame))
     end
     set_playback_speed(state, 1)
     if math.abs(frame - target) > 3 then
         layer:call("set_Frame(System.Single)", target)
         local readback = layer:call("get_Frame")
         if not finite(readback) or math.abs(readback - target) > 2 then return false end
+        frame = readback
     end
-    return true
+    return true, math.max(0, math.min(end_frame, frame))
 end
 
 local function matches_transform(transform, p, q)
@@ -218,6 +229,10 @@ local function enum_value(name, key)
     return field and field:get_data(nil)
 end
 
+local function signed_bank_type(kind)
+    return kind > 0x7fffffff and kind - 0x100000000 or kind
+end
+
 local function clip_bank_types(motion, selected)
     local variants, seen = {}, {}
     if motion:call("hasMotion(System.UInt32, System.UInt32)", selected.bank, selected.id) == true then
@@ -231,7 +246,7 @@ local function clip_bank_types(motion, selected)
         if bank and bank:call("get_BankID") == selected.bank then
             local kind = bank:call("get_BankType")
             if uint32(kind) then
-                if kind > 0x7fffffff then kind = kind - 0x100000000 end
+                kind = signed_bank_type(kind)
                 if not seen[kind] and motion:call("hasMotion(System.UInt32, System.UInt32, System.Int32)",
                         selected.bank, selected.id, kind) == true then
                     variants[#variants+1], seen[kind] = kind, true
@@ -240,6 +255,37 @@ local function clip_bank_types(motion, selected)
         end
     end
     return variants
+end
+
+local function verified_bank_types(state, selected)
+    state.motion_lookup = state.motion_lookup or motion_identity.new_lookup()
+    local motion = state.motion
+    local function resolve_name(kind)
+        return motion_identity.read_name(state.motion_lookup, motion, selected.bank, selected.id, kind)
+    end
+
+    -- Query the native metadata before changing a live layer. The same IDs can
+    -- resolve to a different clip in a bank with another type.
+    local source_type = signed_bank_type(selected.bank_type)
+    local source_name = resolve_name(source_type)
+    local verified, compatible, compatible_name = {}, {}, nil
+    if source_name == selected.name then
+        verified[1] = source_type
+    elseif compatible_idle_name(selected, source_name) then
+        compatible[1], compatible_name = source_type, source_name
+    end
+    for _, kind in ipairs(clip_bank_types(motion, selected)) do
+        if kind ~= source_type then
+            local name = resolve_name(kind)
+            if name == selected.name then
+                verified[#verified+1] = kind
+            elseif compatible_idle_name(selected, name) then
+                compatible[#compatible+1], compatible_name = kind, name
+            end
+        end
+    end
+    if #verified > 0 then return verified, selected.name end
+    return compatible, compatible_name
 end
 
 function M.new(preview, clock)
@@ -381,37 +427,82 @@ function M.new(preview, clock)
         layer:call("set_Speed", 1.0)
         layer:call("setup()")
         state.layer, state.selected, state.aligned, state.missing = layer, nil, nil, nil
+        state.verified, state.rejected, state.rejected_run, state.rollback_until = nil, nil, nil, nil
         state.has_verified_animation = false
         state.speed = 1
         return true
     end
 
+    local function play_variant(selected, bank_type, frame, blend)
+        state.layer:call("set_LocalBankType", bank_type)
+        if blend then
+            state.layer:call(
+                "changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)",
+                selected.bank, selected.id, frame, clip_blend_frames, crossfade, smooth_curve)
+        else
+            state.layer:call("changeMotion(System.UInt32, System.UInt32, System.Single)", selected.bank, selected.id, frame)
+        end
+    end
+
     local function next_variant()
         local index = state.variant + 1
         local bank_type = state.variants[index]
-        if bank_type == nil then return end
-        local selected = state.selected
+        if bank_type == nil then return false end
         state.variant, state.clip_checks = index, 0
-        state.layer:call("set_LocalBankType", bank_type)
-        if index == 1 and state.blend_until then
-            state.layer:call(
-                "changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)",
-                selected.bank, selected.id, 0.0, clip_blend_frames, crossfade, smooth_curve)
-        else
-            state.layer:call("changeMotion(System.UInt32, System.UInt32, System.Single)", selected.bank, selected.id, 0.0)
+        play_variant(state.selected, bank_type, 0.0, index == 1 and state.blend_until)
+        return true
+    end
+
+    local function reject_variant(at)
+        local verified = state.verified
+        state.rejected, state.selected = state.selected, verified.clip
+        state.rejected_run = state.input_run
+        state.native_clip_name = verified.name
+        state.variants, state.variant, state.clip_checks = {verified.kind}, 1, 0
+        state.aligned, state.blended_entry, state.blend_until = nil, nil, nil
+        local ok = pcall(play_variant, verified.clip, verified.kind, verified.frame,
+            state.showing and crossfade and smooth_curve)
+        state.rollback_until = ok and at + clip_blend_window or at
+        return ok and 'clip_rollback_pending' or 'clip_rollback_unverified'
+    end
+
+    local function rejected_reason(at)
+        local verified = state.verified
+        local ok, restored = pcall(function()
+            local node = state.layer:call("get_HighestWeightMotionNode")
+            return matches_node(node, verified.clip, verified.kind, verified.name)
+        end)
+        if not ok or not restored then
+            return state.rollback_until and at < state.rollback_until
+                and 'clip_rollback_pending' or 'clip_rollback_unverified'
         end
+        state.rollback_until = nil
+        return 'clip_readback_rejected_using_previous'
     end
 
     local function select_clip(selected, at)
         local missing = state.missing
-        if same_clip(missing, selected) and at < missing.retry_at then return false end
-        local variants = clip_bank_types(state.motion, selected)
-        if #variants == 0 then
-            state.missing = {bank=selected.bank, id=selected.id, name=selected.name, retry_at=at+1}
-            state.motion:call("setupMotionBank()")
-            return false
+        if same_clip(missing, selected) and at < missing.retry_at then return false, missing.reason end
+        local checked, variants, native_name = true, nil, nil
+        if selected.bank_type ~= nil then
+            checked, variants, native_name = pcall(verified_bank_types, state, selected)
+        else
+            variants = clip_bank_types(state.motion, selected)
+        end
+        if not checked or #variants == 0 then
+            local reason = not checked and 'clip_metadata_pending' or nil
+            state.missing = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,
+                retry_at=at+1, reason=reason}
+            if checked then state.motion:call("setupMotionBank()") end
+            return false, reason
+        end
+        local verified = state.verified
+        if selected.bank_type ~= nil and verified and state.selected == verified.clip then
+            local ok, frame = pcall(state.layer.call, state.layer, "get_Frame")
+            verified.frame = ok and finite(frame) and frame >= 0 and frame or 0.0
         end
         state.variants, state.blend_until, state.missing = variants, nil, nil
+        state.native_clip_name = native_name
         set_playback_speed(state, 1)
         if state.selected and state.showing and crossfade and smooth_curve then
             state.blend_until = at + clip_blend_window
@@ -419,7 +510,8 @@ function M.new(preview, clock)
         -- A visible native crossfade already advances the incoming clip. Seeking
         -- after it becomes dominant would replace the blended pose with a jump.
         state.blended_entry = state.blend_until ~= nil
-        state.selected = {bank=selected.bank, id=selected.id, name=selected.name, continuous_loop=continuous_loop(selected.name)}
+        state.selected = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,
+            continuous_loop=continuous_loop(selected.name)}
         state.aligned, state.variant = nil, 0
         next_variant()
         return true
@@ -529,13 +621,23 @@ function M.new(preview, clock)
             if body~=assets.body then return reject_body(body,pose.observer_run_id) end
             error(ready)
         end
+        if ready and state.rejected then
+            if state.rejected_run == pose.observer_run_id and same_clip(state.rejected, selected) then
+                return retain_pose(pose, at, rejected_reason(at))
+            end
+            state.rejected, state.rejected_run, state.rollback_until = nil, nil, nil
+        end
         if not ready or not same_clip(state.selected, selected) then
             local reason = ready and 'clip_pending' or 'mesh_or_skeleton_pending'
-            local changed = ready and (now < state.deadline or state.aligned) and select_clip(selected, at)
+            local changed, unavailable
+            if ready and (now < state.deadline or state.aligned) then
+                changed, unavailable = select_clip(selected, at)
+            end
             if ready and not changed and state.has_verified_animation then
                 set_playback_speed(state, 1)
-                return retain_pose(pose, at, 'clip_unavailable_using_previous')
+                return retain_pose(pose, at, unavailable or 'clip_unavailable_using_previous')
             end
+            reason = unavailable or reason
             if now >= state.deadline then
                 if not ready and body~=assets.body then return reject_body(body,pose.observer_run_id) end
                 self:clear(); retry_at, retry_reason = now + 1, reason
@@ -548,14 +650,17 @@ function M.new(preview, clock)
             return false, reason
         end
         local node = state.layer:call("get_HighestWeightMotionNode")
-        if not matches_node(node, selected) then
+        if not matches_node(node, selected, state.variants[state.variant], state.native_clip_name) then
             if state.blend_until and at < state.blend_until and parts_ready() then
                 return apply_pose(pose, at), 'clip_blending'
             end
             state.blend_until = nil
             state.clip_checks = state.clip_checks + 1
             if state.has_verified_animation then
-                if state.clip_checks >= 3 then next_variant() end
+                if state.clip_checks >= 3 and not next_variant() and state.selected.bank_type ~= nil
+                    and state.verified then
+                    return retain_pose(pose, at, reject_variant(at))
+                end
                 return retain_pose(pose, at, 'clip_readback_pending')
             end
             visible(false)
@@ -564,6 +669,7 @@ function M.new(preview, clock)
             return false, 'clip_readback_pending'
         end
         state.blend_until = nil
+        if state.selected.bank_type ~= nil then state.clip_checks = 0 end
         if not parts_ready() then
             visible(false)
             local reason = 'avatar_parts_pending'
@@ -574,17 +680,25 @@ function M.new(preview, clock)
             return false, reason
         end
         state.deadline = now + startup_window
+        local verified_frame
         if state.aligned ~= pose.observer_sequence or state.aligned_run ~= pose.observer_run_id then
             local smooth = state.selected.continuous_loop
                 and (state.aligned or (state.blended_entry and state.variant == 1 and state.showing))
                 and state.aligned_run == pose.observer_run_id
-            if not align(state, selected, smooth) then
+            local aligned
+            aligned, verified_frame = align(state, selected, smooth)
+            if not aligned then
                 return retain_pose(pose, at, 'frame_readback_failed')
             end
             state.aligned, state.aligned_run = pose.observer_sequence, pose.observer_run_id
             state.blended_entry = nil
         end
         state.has_verified_animation = true
+        local kind = state.variants[state.variant]
+        if not state.verified or state.verified.clip ~= state.selected or state.verified.kind ~= kind then
+            state.verified = {clip=state.selected, kind=kind, name=state.native_clip_name, frame=0.0}
+        end
+        if verified_frame then state.verified.frame = verified_frame end
         local placed = apply_pose(pose, at)
         return placed, placed and 'visible' or 'transform_readback_failed'
     end

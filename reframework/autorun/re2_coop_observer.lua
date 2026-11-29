@@ -3,6 +3,7 @@
 
 local campaign = require("re2_coop.campaign_pose_scope")
 local held = require("re2_coop.held_equipment")
+local motion_identity = require("re2_coop.motion_identity")
 local sample_clock = require('re2_coop.sample_clock').new(0.05)
 local sequence = 0
 local run_id = tostring({})
@@ -62,13 +63,14 @@ local function read_motion(player, scoped)
         and finite(frame) and frame >= 0 and finite(end_frame) and end_frame > 0
         and frame <= end_frame and type(name) == "string" and #name > 0 and #name <= 128
         and not name:find("%c")) then return nil end
-    return { bank = bank, id = id, name = name, frame = frame, end_frame = end_frame }
+    local bank_type = scoped and motion_identity.read_bank_type(node) or nil
+    return {bank = bank, id = id, name = name, frame = frame, end_frame = end_frame, bank_type = bank_type}
 end
 
 local function motion_key(motion)
     if motion == nil then return nil end
-    return ("%d:%d:%s:%.6f:%.6f"):format(
-        motion.bank, motion.id, motion.name, motion.frame, motion.end_frame)
+    return ("%d:%d:%s:%s:%.6f:%.6f"):format(
+        motion.bank, motion.id, tostring(motion.bank_type), motion.name, motion.frame, motion.end_frame)
 end
 
 local function campaign_context(player)

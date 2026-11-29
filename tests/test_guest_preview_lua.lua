@@ -1,6 +1,8 @@
 local f = {scene=11, area={scenario=0,map=174,area=0}, active=false, samples={}, clears=0, logs={}, text={},
     player_reads=0, scope_reads=0, scene_reads=0, motion_type_reads=0, advances=0}
-local node_values = {get_MotionBankID=1000,get_MotionID=160,get_MotionName='observed_idle',get_Frame=8,get_EndFrame=200}
+local native_motion_type = dofile('tests/motion_identity_fixture.lua')
+local node_values = {get_MotionBankID=1000,get_MotionID=160,get_MotionBankType=4,
+    get_MotionName='observed_idle',get_Frame=8,get_EndFrame=200}
 local node = {call=function(_,name) return node_values[name] end}
 local layer = {call=function(_,name) assert(name=='get_HighestWeightMotionNode'); return node end}
 local motion = {call=function(_,name)
@@ -13,13 +15,15 @@ local player = {get_address=function() return 10 end,call=function(_,name)
     if name=='get_Transform' then return transform end
     assert(name=='getComponent(System.Type)'); return motion
 end}
-local env = setmetatable({
+local env
+env = setmetatable({
     reframework={get_game_name=function() return 're2' end,is_key_down=function(_,key)
         assert(key==0x74); return f.down==true
     end},
     re={on_pre_application_entry=function(entry,fn) assert(entry=='UpdateBehavior'); f.update=fn end,
         on_script_reset=function(fn) f.reset=fn end,on_frame=function(fn) f.draw=fn end},
     sdk={get_tdb_version=function() return 70 end,typeof=function() f.motion_type_reads=f.motion_type_reads+1; return 'motion' end,
+        find_type_definition=native_motion_type,
         game_namespace=function(name) return name end,get_managed_singleton=function(name)
             if name=='PlayerManager' then
                 f.player_reads=f.player_reads+1
@@ -32,6 +36,9 @@ local env = setmetatable({
     draw={text=function(s) f.text[#f.text+1]=s end},
     log={info=function(s) f.logs[#f.logs+1]=s end},
     require=function(name)
+        if name=='re2_coop.motion_identity' then
+            return assert(loadfile('reframework/autorun/re2_coop/motion_identity.lua','t',env))()
+        end
         if name=='re2_coop.cutscene_test_peer' then return {active=function() f.scope_reads=f.scope_reads+1;return f.active end,
             preview_ready=function() return f.intro_ended end} end
         if name=='re2_coop.campaign_pose_scope' then
@@ -70,6 +77,7 @@ tick(); assert(#f.samples==0)
 press()
 local sample=assert(f.samples[1],'F5 in playable world did not render')
 assert(sample.motion.bank==1000 and sample.motion.frame==8 and sample.campaign_area.map==174)
+assert(sample.motion.bank_type==4, 'the protected preview must exercise typed clip selection')
 assert(sample.origin.x>2 and sample.origin.y==3 and sample.origin.z>4)
 assert(f.advances>0, 'the preview must advance the renderer between sample ticks')
 assert(f.text[#f.text]:find('Simulierter Gast',1,true))

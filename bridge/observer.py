@@ -57,8 +57,13 @@ def valid_held_equipment(value):
 
 
 def valid_motion(motion):
-    if not isinstance(motion, dict) or set(motion) != {"bank", "id", "name", "frame", "end_frame"}:
+    required = {"bank", "id", "name", "frame", "end_frame"}
+    if not isinstance(motion, dict) or set(motion) not in (required, required | {"bank_type"}):
         return False
+    if "bank_type" in motion:
+        bank_type = motion["bank_type"]
+        if type(bank_type) is not int or not 0 <= bank_type <= 0xffffffff:
+            return False
     if any(type(motion[key]) is not int or not 0 <= motion[key] <= MAX_SAFE_INTEGER
            for key in ("bank", "id")):
         return False
