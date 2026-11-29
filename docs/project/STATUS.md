@@ -1,5 +1,35 @@
 # Anforderungsaudit für RE2 Remake Koop
 
+## Abgegrenzte MVC-Fortsetzen-Diagnose (29. November, Draft #190)
+
+Die weitere Fortsetzen-Arbeit richtet sich nach dem lokalen MVC-Hostsave aus
+#183. Der frühere Archiv-/Ordnervertrag in den nachfolgenden historischen
+Abschnitten ist kein neuer Verbraucher-Startauftrag. Der gemeinsame MVC-Vertrag
+liegt in Draft #182 zur Abstimmung mit Sasha.
+
+Die separate Diagnose aus #190 koexistiert in echtem RE2 mit dem nativen
+Schreibschutz (Build 11636119/TDB70, FW d1461375). Der vollständige aktuelle
+Profilklon liefert 13 erfolgreiche asynchrone Leseabschlüsse und null ausstehende
+Beobachter-Tickets; die zuvor ersetzten drei historischen Dateien passten nicht
+zu den tatsächlich angeforderten aktuellen Größen. Der Beobachter veröffentlicht
+437 Samples ohne Veröffentlichungsfehler. Audio ist für den eigenen Prozess mit
+1 % geprüft. Originalprofil samt Identitäten/Bestand/Bytes und Steam-Cache sind
+nach allen drei Versuchen stabil rückgesichert.
+
+**Erster offener Übergang im letzten isolierten Versuch:**
+Im letzten erfassten Tupel ist `GUIMaster.isTitleMenuOpened()` falsch, obwohl
+`in_title=true`, SaveState 1 und die übrigen erfassten Idle-Werte vorliegen.
+Kein qualifizierter offener Titelzustand wurde beobachtet. `native_title_not_idle` führt nach
+der bestehenden Frist zu `probe_preflight_timeout`. Null Katalogerneuerungs- und
+Ladeaufrufe; Slot 4 bleibt eine unbestätigte Auswahl. Die Ursache des geschlossenen
+Titelmenüs ist damit nicht bestimmt. Dies ist kein Nachweis eines Fehlers im
+Verbraucherbuild oder im von Maavi wieder eingerichteten Spielmenü.
+
+[E3-Bericht mit Builds, Abbrüchen und Grenzen](../../validation/native-catalog-coexistence-e3-2026-11-29.json).
+E2: fünf native CTests, die ergänzte Lua-Diagnosesuite und acht temporäre
+Supervisor-Fehlerfallgruppen bestehen. Gastbereitstellung, MVC-Speicherabbruch,
+normaler Steam-Neustart/Fortsetzen und E4 bleiben offen; Score unverändert.
+
 ## Archivgebundener Ladeauftrag: Reviewentwurf Schema 5 (E2/E3)
 
 **Integration am 27. November 2026.** Die Steam-Lobby überträgt den gewählten

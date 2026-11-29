@@ -96,10 +96,13 @@ StorageGuard instantiation and asserting unchanged original writer forwarding.
 
 ## Remaining evidence gap
 
-This implementation and its fixtures are E2 only. They do not establish which
-real native files `SaveService.updateSaveFileDetailTbl(0)` reads, whether guard
-and observer coexist in the intended game build, or whether a guest without an
-old matching save can Continue the host's native checkpoint. Parent-controlled
-E3 still needs one isolated title-only catalog refresh with fresh before/after
-receipts and unchanged protected saves. Native Host-local/Guest Continue needs
-its own later proof; no guest byte provider is supplied by this observer.
+Fixtures remain E2. The [isolated E3 record](../../validation/native-catalog-coexistence-e3-2026-11-29.json)
+establishes guard/observer coexistence, 13 successful startup read completions
+with no retained pending tickets in the full-current-profile control, 1-percent
+audio readback and verified original-profile/cache recovery. The native title
+had no qualified open state observed in that control, so the existing preflight timed out
+without issuing a catalog refresh or load. The cause of that title state is not
+established. No result yet identifies the reads caused by one controlled
+`SaveService.updateSaveFileDetailTbl(0)` or proves guest Continue. Native
+Host-local/Guest Continue needs its own later proof; no guest byte provider is
+supplied by this observer.

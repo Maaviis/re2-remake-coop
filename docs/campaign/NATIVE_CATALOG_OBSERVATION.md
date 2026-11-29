@@ -136,5 +136,19 @@ Hauptagenten ausgeführt und vom Reviewer im Quelltext geprüft. Ein früherer
 zusätzlicher `gpt-6.2-astra/high`-Aufruf für die inzwischen erledigte Menüdiagnose
 scheiterte am Nutzungslimit und lieferte keine Befunde.
 
-Diese Quellen und Prüfungen sind E2. Native Koexistenz im Spiel und der echte
-Katalogvergleich bleiben bis zu einem getrennten Lauf ausdrücklich offen.
+Die automatisierten Prüfungen bleiben E2. Drei abgegrenzte E3-Versuche und ihre
+Abbrüche stehen im [Laufbericht](../../validation/native-catalog-coexistence-e3-2026-11-29.json).
+Mit vollständiger aktueller Profilkopie sind Guard/Beobachter, 13 erfolgreiche
+Leseabschlüsse ohne ausstehende Tickets, frische unabhängige Schutzveröffentlichung
+und 1-%-Audio belegt. Originalprofil und Cache sind stabil rückgesichert.
+Der erste noch fehlende Übergang ist das tatsächlich geöffnete native Titelmenü:
+`title_open=false` führt kontrolliert zu `probe_preflight_timeout`; es gab keinen
+Katalogerneuerungs- oder Ladeaufruf. Die Ursache dieses Zustands ist nicht bestimmt.
+Der echte Katalogvergleich sowie Gastbereitstellung und E4 bleiben offen.
+
+Den privaten Supervisor und Audiowächter bearbeitete `gpt-6.1-sol/medium`;
+`gpt-6.2-sol/high` prüfte Rücksicherung, Prozesslebensdauer, Frische und Aussagekraft
+unabhängig. Acht temporäre Fehlerfallgruppen und die lesende vollständige
+Profilkontrolle bestanden bei beiden Ausführenden. Die unabhängige Prüfung
+startete selbst kein RE2. Der Bericht enthält die exakten getesteten Artefakthashes;
+private Kennungen, Savebytes und SDK-Rohlogs bleiben lokal.
