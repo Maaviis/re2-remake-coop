@@ -85,6 +85,26 @@ Actor-Prefab-Probe mit diesen Vorher-/Nachher-Belegen. Bis dahin bleibt
 die sichere bestehende Rendererinstanz erhalten. Die vollständige zweite
 native Controllerinstanz ist E0, ihre verfügbaren Schnittstellen sind E1.
 
+Die Folgeprüfung zu `c8ba958` bestätigt die zentrale Begrenzung genauer:
+`SurvivorManager.Actors` ist eine `Dictionary<SurvivorType, ActorCondition>`.
+`onAddActor` erhält die konkrete Condition, `onRemoveActor` nur den Figurentyp.
+Zusätzlich führt der native ActorManager aktive, ausgelagerte und gespeicherte
+Actor-Kontexte nach demselben Typ. Ein eigener GameObject-Name oder Ordner
+belegt deshalb keine unabhängige Registrierung oder sichere Entfernung einer
+zweiten Claire. Auch der native Npc-Slot ist eine globale Einzelzuordnung.
+Die Existenz von `NpcController.requestMove` und `requestFollow` liefert
+keinen zweiten unabhängigen Controller.
+
+`2c752f9` erweitert die bestehende optionale Sonde um den tatsächlichen
+Actor-Slot und diese drei Kontextlisten. Die Rolle `ACTOR=3` und die erlaubten
+`PL####`-Survivorwerte stammen aus der installierten TDB. Fehlende Manager,
+ein wechselnder Slot und unbekannte Typen erzeugen keinen leeren freien Slot.
+Es werden höchstens acht Typen mit jeweils zwei Registerabfragen betrachtet.
+Prefab- und Kontexteinträge teilen das vorhandene 64er-Budget. Die Sonde
+verändert weder Registrierung noch Figurenlebensdauer. Die Einzelabfragen
+sind keine atomare Engine-Transaktion. Ein zusätzlicher nativer Actor ist
+damit weiterhin nicht implementiert.
+
 `b7c4712` erweitert die vorhandene optionale Laufzeitsonde. Sie erfasst native
 Player-/Npc-/Actor-Prefabs, Komponentenbesitzer, Vital-/Pad-Zustand, Motion-Banks
 und FSM-Layer. Die Abfrage verlangt passende native Empfängertypen. Sie liest
@@ -188,8 +208,12 @@ Der Host schreibt seine lokale Beobachtung, der Gast die mit seinen aktuellen
 nativen Gegneridentitäten abgeglichene Hostbeobachtung nach
 `reframework/data/re2_coop_local_enemy_observation.json`. `origin` unterscheidet
 `local_host` und `received_host`. `native_authority=false` und `applied=false`
-kennzeichnen den Stand ausdrücklich. Die vorhandene gemeinsame Gastdiagnostik
-überträgt diese neue Datei noch nicht. Der Kanal überträgt Identität, HP und
+kennzeichnen den Stand ausdrücklich. `ba804fa` ergänzt die bestehende
+authentifizierte Gastdiagnostik um eine bereinigte Zusammenfassung dieses
+Status. Änderungen an Verfügbarkeit, Anzahl und Bereich erscheinen beim Host
+als `ENEMY_OBSERVATION` in der gemeinsamen Zeitleiste. Native Identitäten,
+Speicheradressen, Kontodaten und Dateipfade werden dabei nicht übertragen.
+Der Kanal überträgt Identität, HP und
 native Todesbeobachtungen. Er wendet keine Position, Animation, KI, HP oder
 Todesaktion an und ist keine vollständig synchronisierte Gegnerwelt.
 
@@ -200,6 +224,24 @@ verlängert keine Lease. Erfassung und Veröffentlichung prüfen weiterhin die
 aktuellen nativen Belege. In E2 waren damit drei statt sechs Abfragen bei
 sechs modellierten Leerlaufzeitpunkten über 500 ms erforderlich. Eine reale
 Frametime- oder CPU-Messung für diesen Worker steht aus.
+
+Ein weiterer Befund betrifft unveränderte Daten: `EnemyLiveFeed.poll` erhöhte
+bei einem frischen gleichartigen Beleg den internen Sequenzzähler, ließ aber
+Zeit und Sequenz des bereitgestellten Snapshots stehen. `6336ebf` erneuert
+diesen Cache ausschließlich aus neu verifizierten nativen Proben. Der bisherige
+Rückgabewert für unveränderten Inhalt bleibt `None`, zusätzliche Zustandsmeldungen
+entstehen dadurch nicht. Wiederholtes Lesen derselben Probe verlängert keine
+Gültigkeit.
+
+Für die neue gemeinsame Diagnose sind Host- und Gastuhren getrennte Quellen.
+Der Gast prüft die eigene Empfangszeit, die laufende Sitzung, den Versuch und
+den echten `paired`-Freigabeübergang. Das Alter der Hostprobe bleibt
+`source_age=unknown`. Der Host kann seine eigene Probe als frisch prüfen.
+Gegenproben mit vier Sekunden Uhrabweichung in beide Richtungen verhindern
+stumm verworfene Gastmeldungen. Die optionalen Dateileser öffnen jede Quelle
+nur einmal und überspringen eine gesperrte Datei bis zum nächsten regulären
+Diagnosetakt. Sie schlafen nicht im Bewegungs-Bridge-Thread. Quittungen,
+Wiederholung und Duplikatschutz nutzen den vorhandenen gemeinsamen Logkanal.
 
 ## Equipment, Lighting and Audio
 
@@ -244,6 +286,16 @@ für mehrdeutige native Empfängerclips. Die endgültigen Paket- und Installatio
 belege werden zusammen mit dem Archivhash in der Abnahme zu PR #183 geführt.
 Diese Testzahlen belegen E2, kein natives Koop-Gameplay.
 
+Die Folgeprüfung zu `c8ba958` bestand mit 593 Python-Tests und weiterhin
+allen 43 Lua-Dateien. Zusätzlich wurden der unveränderte Quellen-Cache,
+die getrennten PC-Uhren, Dateisperren, tatsächliche Freigabeübergänge und
+Actor-Belegung vor der Reparatur durch scheiternde Gegenproben festgehalten.
+`gpt-6.1-sol/medium` implementierte Gastdiagnostik und Cachekorrektur,
+`gpt-6.2-astra/high` die native Besitzerprüfung. Das unabhängige Review durch
+`gpt-6.2-sol/high` führte 114 Pythonfälle und die Inspectorprüfungen aus.
+Eine zusätzliche Gegenprobe bestätigte 40 Prefab- plus 24 Kontexteinträge
+innerhalb des gemeinsamen 64er-Limits. Der Spieltest ist weiterhin offen.
+
 ## Nächster nativer Validierungspunkt
 
 Alle neuen Verhaltensänderungen sind zunächst E2. In diesem Arbeitslauf
@@ -281,7 +333,9 @@ bereits laufender Kamera, Cutscene oder Ladeszene bleibt ausgeschlossen.
 | Nativer Blend und Phasenübergang | E2 für eindeutig unterscheidbare Clips; mehrdeutige Rücklesung behält bisherigen Abgleich | Sichtbare Glätte und native Dominanz auf beiden PCs |
 | Taschenlampen-Aktivierung | E2 | E3/E4 für tatsächlichen Lichtkegel und Richtung |
 | Native Register-/Vital-/FSM-Sonde | E2 | E3 mit realen Player-/Actor-Komponenten |
+| Tatsächlicher Actor-Slot und aktive/Stash-/Speicherkontexte | E2, passiv und begrenzt | E3 am natürlichen Storyactor; kein Nachweis sicherer zusätzlicher Instanziierung |
 | Lokale Gegnerbeobachtung und Steam-Kanal | E2, getrenntes Leseprofil | E3/E4 für natürliche Gegneridentitäten und Bereichswechsel; keine native Anwendung |
+| Automatische Gastzusammenfassung beim Host | E2, einschließlich Uhrabweichung, Dateisperre und Log-Quittierung | E3/E4 in der gemeinsamen Zeitleiste des neuen Pakets |
 | Unabhängiger nativer Spielercontroller | E0, Kandidatenschnittstellen E1 | Isolierte Besitzer-, Kamera-, Eingabe- und Lifecycle-Probe |
 | Gemeinsame Gegner-KI, Position, Treffer und Tod | E0 im nativen lokalen Neustart | Native Gastautorität sicher abgeben und Hostzustand anwenden |
 | Storyfreigabe vor nativem Ereignis | E0, Director-Schnittstellen E1 | Sicherer Retry ohne vorgezogene Seiteneffekte |
