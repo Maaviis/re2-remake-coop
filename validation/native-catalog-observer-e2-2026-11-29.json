@@ -1,0 +1,51 @@
+{
+  "date": "2026-11-29",
+  "evidence_level": "E2",
+  "scope": "standalone opt-in read/metadata observer and protected title-only catalog driver; no consumer integration",
+  "base_main": "09b98b3c063274504b1171c79216e1a23f4a6913",
+  "reviewed_consumer_pr": 183,
+  "reviewed_consumer_head": "c8ba958b6a6b377d99645304e1643a29fcd6323b",
+  "provenance_source_commit": "014d65556f273e4eb8c4250e2a86196ac36a5dc5",
+  "reused_files": {"unchanged": 11, "declared_adapted_fixtures": 2},
+  "build": {
+    "platform": "Windows x64",
+    "compiler": "MSVC Release /W4 /WX",
+    "sdk_commit": "d1461375aee4ec3f313170f8eaad12064eb542d9",
+    "sdk_api_blob_after_crlf_normalization": "f2108f11b163d35af5fd479eeb3c6e9a15aec789",
+    "diagnostic_dll_sha256": "8926542f3c7067346a83cbb8b9e00ffe1e26f5dd407297e5ecde884d72bb939d"
+  },
+  "passed": {
+    "native_ctests": 5,
+    "lua_suites_on_base_plus_probe": 39,
+    "package_and_archive_python_cases": 44,
+    "native_snapshot_json_parsed_independently": true,
+    "provenance_hashes_verified": 13
+  },
+  "review": {
+    "implementation_model": "gpt-6.1-sol",
+    "implementation_effort": "medium",
+    "independent_review_model": "gpt-6.2-sol",
+    "independent_review_effort": "high",
+    "reason": "native forwarding lifetime, guard-first attachment, file protection and observation qualification",
+    "independent_core_executables_passed": 4,
+    "lua_source_reviewed": true,
+    "lua_execution_by_parent_only": true
+  },
+  "setup_failures_and_corrections": [
+    "Initial parallel build interrupted; serialized Release build completed.",
+    "ctest not on inherited PATH; explicit installed VS CMake tool paths used.",
+    "Snapshot test first rejected the invalid_handles counter as a raw handle; assertion now rejects actual raw identity fields.",
+    "Snapshot failure-injection fixture initially retained its own reader; fixture closes it before exclusive lock.",
+    "Restricted-token package fixtures could not create NTFS links; all 44 pass unchanged with full Windows test rights in owned temporary fixtures."
+  ],
+  "native_game_started": false,
+  "current_installation_changed": false,
+  "shared_admission_or_policy_changed": false,
+  "remaining": [
+    "Live guard/observer coexistence and actual catalog read path need isolated E3.",
+    "Bounded independent trace families do not provide a total order or causal proof.",
+    "Detach and page restoration remain best effort; isolated process must end after diagnosis.",
+    "Guest byte provider, native host save cancellation safety, normal Steam restart/Continue and E4 remain open.",
+    "No new personal guest inventory work before the checkpoint flow is demonstrated and agreed."
+  ]
+}
