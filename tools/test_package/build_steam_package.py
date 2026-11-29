@@ -63,6 +63,7 @@ BRIDGE_FILES = (
     'guest_checkpoint_archive.py',
     'checkpoint_transfer.py', 'checkpoint_transfer_binding.py', 'checkpoint_archive_link.py', 'checkpoint_start.py',
     'door_witness.py', 'enemy_live.py', 'enemy_witness.py', 'guest_enemy_file.py', 'interrupted_checkpoint.py',
+    'local_enemy_observation.py',
     'coop_diagnostics.py', 'guest_equipment_format.py', 'guest_equipment_link.py', 'guest_equipment_store.py', 'host_skip_link.py',
     'guest_pose.py', 'load_preflight.py', 'load_witness.py', 'lobby_control.py', 'lobby_sync.py', 'observer.py',
     'pose_bridge.py', 'prepared_checkpoint.py', 'prepared_load_pause.py', 'readonly_save_control.py',

@@ -99,6 +99,9 @@ class EnemyLiveFeed:
         self.campaign = campaign
         self.campaign_visit = None
 
+    def checkpoint_changed(self, checkpoint):
+        return self.checkpoint is not None and checkpoint != self.checkpoint
+
     def bootstrap(self, session_id, request_id):
         if self.latest is not None and self.latest['reason'] == 'checkpoint_changed':
             raise ValueError('native load binding changed; a new observation session is required')
@@ -179,7 +182,7 @@ class EnemyLiveFeed:
         checkpoint = evidence['state']['checkpoint']
         if self.checkpoint is None:
             self.checkpoint = checkpoint
-        if checkpoint != self.checkpoint:
+        if self.checkpoint_changed(checkpoint):
             return self.unavailable('checkpoint_changed')
         area = evidence['state'].get('campaign_area')
         if self.campaign and (not valid_campaign_area(area) or area['scenario'] != checkpoint['scenario']):

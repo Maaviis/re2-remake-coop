@@ -112,11 +112,48 @@ class LocalCampaignStageTests(unittest.TestCase):
         pipe.membership_revision.return_value = 2
         pipe.request.return_value = b'peer-ready'
         pipe.receive.side_effect = lambda: stop.set()
+        watches = []
+        def watch(*args, **options):
+            watches.append(options)
         with (patch('steam_pose_bridge.SteamPipe', return_value=pipe),
-              patch('steam_snapshot_transfer.confirm_prepared_checkpoint', remote_confirmation)):
+              patch('steam_snapshot_transfer.confirm_prepared_checkpoint', remote_confirmation),
+              patch('campaign_start._watch_campaign_release', side_effect=watch)):
             _confirm_loaded_campaign(self.data, 42, b'G', policy, None, stop, local_binding=self.binding)
         resume = json.loads((self.data / 're2_coop_campaign_resume.json').read_bytes())
         receipt = json.loads((self.data / 're2_coop_campaign_checkpoint.json').read_bytes())
         self.assertEqual(resume['new_game_world'], world)
         self.assertEqual(receipt['archive_namespace'], self.check['attempt_id'])
         self.assertEqual(receipt['protection'], self.binding)
+        self.assertEqual(len(watches), 1)
+        self.assertIsNone(watches[0]['start_combat'])
+        self.assertTrue(callable(watches[0].get('start_observation')),
+                        'native local new-game has no read-only enemy observation startup')
+
+    def test_optional_observation_starts_only_after_paired_release_and_failure_does_not_rehold(self):
+        from campaign_start import _watch_campaign_release
+        stop, started, phases = Event(), [], []
+        receipt = {'game_pid': 42, 'load_request_id': '1'*32, 'release_id': 'e'*32,
+                   'snapshot_epoch': '1234567890abcdef'}
+        hold = {'load_request_id': receipt['load_request_id'], 'pause_id': receipt['load_request_id'],
+                'guard_run_id': 'engine', 'phase': 'released', 'native_phase': 'released',
+                'release': {'id': receipt['release_id'], 'snapshot_epoch': receipt['snapshot_epoch']}}
+        guard = {'protection': self.binding, 'load_hold': hold}
+        reads = 0
+        def current(*args, **kwargs):
+            nonlocal reads
+            reads += 1
+            return {**guard, 'load_hold': {**hold, **({'campaign': {}} if reads > 1 else {})}}
+        def poll(*args):
+            if reads > 2: stop.set()
+            return False
+        link = Mock(poll=poll)
+        def optional():
+            started.append(reads)
+            raise OSError('optional pipe unavailable')
+        with patch('readonly_save_control.read_active_guard', side_effect=current):
+            _watch_campaign_release(self.data, link, receipt, 'engine', None, stop,
+                                    record=lambda phase, detail='': phases.append(phase),
+                                    start_observation=optional, local_binding=self.binding)
+        self.assertEqual(started, [2])
+        self.assertIn('enemy_observation_unavailable', phases)
+        self.assertNotIn('native_release_interrupted', phases)

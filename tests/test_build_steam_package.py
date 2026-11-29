@@ -78,6 +78,7 @@ class SteamPackageBuildTests(unittest.TestCase):
                 're2-coop/checkpoint_archive_link.py',
                 're2-coop/checkpoint_start.py',
                 're2-coop/door_witness.py',
+                're2-coop/local_enemy_observation.py',
                 're2-coop/interrupted_checkpoint.py',
                 're2-coop/steam_snapshot_transfer.py',
                 're2-coop/world_item_witness.py',

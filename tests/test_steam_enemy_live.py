@@ -38,6 +38,92 @@ class Feed:
 
 
 class SteamEnemyLiveTests(unittest.TestCase):
+    def test_local_observation_idle_reads_use_live_cadence_without_changing_legacy(self):
+        for local, expected in ((True, 3), (False, 6)):
+            with self.subTest(local=local):
+                now = [0.0]
+                feed = Mock(latest=unavailable_view('starting'))
+                def incoming(*args, **options):
+                    for instant in (0, .01, .05, .1, .24, .25, .3, .5):
+                        now[0] = instant
+                        options['on_idle']()
+                    options['capture']()  # Capture still uses the current sampled view.
+                with (patch.object(transfer.time, 'monotonic', side_effect=lambda: now[0]),
+                      patch.object(transfer, 'transfer', side_effect=incoming)):
+                    transfer.follow_enemy_live(Mock(epoch=EPOCH), b'H', SESSION, REQUEST, feed, 1,
+                        campaign=True, death_evidence=True, observation_only=local)
+                self.assertEqual(feed.poll.call_count, expected)
+
+    def test_observation_profile_rejects_incoming_hit_attachment(self):
+        def incoming(*args, **options):
+            number = 1
+            from hashlib import sha256
+            lane = sha256(b're2-local-enemy-observations-v1' + bytes.fromhex(SESSION + REQUEST)).digest()[:16]
+            counter = number.to_bytes(4, 'big')
+            request = counter + sha256(lane + counter).digest()[:12]
+            accepted = options['accept_request'](request, b'unsolicited damage')
+            if accepted: options['capture']()
+        with patch.object(transfer, 'transfer', side_effect=incoming):
+            with self.assertRaisesRegex(ValueError, 'damage'):
+                transfer.follow_enemy_live(Mock(epoch=EPOCH), b'H', SESSION, REQUEST,
+                    Mock(latest=unavailable_view('starting')), 1,
+                    campaign=True, death_evidence=True, observation_only=True)
+
+    def test_observation_profile_rejects_non_null_hit_challenge(self):
+        from sync_model import Replica
+        def incoming(transport, role, session, request, **options):
+            replica = Replica(session_id=session, sequence=1)
+            replica.state['flags'][FLAG] = {**observation(10, {guid(1): enemy(37)}),
+                'campaign_area': {'scenario': 0, 'map': 347, 'area': 0}, 'death_observations': {}}
+            replica.state['flags']['campaign_hit_challenge'] = '12' * transfer.CHALLENGE_BYTES
+            options['verify'](replica.snapshot())
+        with patch.object(transfer, 'transfer', side_effect=incoming):
+            with self.assertRaisesRegex(ValueError, 'damage'):
+                transfer.follow_enemy_live(Mock(epoch=EPOCH), b'G', SESSION, REQUEST,
+                    Mock(latest=unavailable_view('starting')), 1,
+                    campaign=True, death_evidence=True, observation_only=True)
+
+    def test_local_observation_profile_exchanges_without_hit_or_writer_receipts(self):
+        pair = NativePipePair()
+        host, guest = pair.pipe(b'H'), pair.pipe(b'G')
+        host.epoch = guest.epoch = EPOCH
+        view = {**observation(10, {guid(1): enemy(37)}),
+                'campaign_area': {'scenario': 0, 'map': 347, 'area': 0}, 'death_observations': {}}
+        delivered = []
+        options = {'campaign': True, 'death_evidence': True, 'observation_only': True}
+        with (patch.object(transfer, 'LIVE_INTERVAL', 0), ThreadPoolExecutor(max_workers=2) as pool):
+            serving = pool.submit(transfer.follow_enemy_live, host, b'H', SESSION, REQUEST,
+                                  Mock(latest=view), 1, **options)
+            transfer.follow_enemy_live(guest, b'G', SESSION, REQUEST, Mock(latest=view), 1,
+                                       emit=delivered.append, **options)
+            serving.result()
+        self.assertEqual(delivered, [view, unavailable_view('stopped')])
+        with self.assertRaisesRegex(ValueError, 'cannot carry damage'):
+            transfer.follow_enemy_live(host, b'H', SESSION, REQUEST, Mock(), 1, hits=Mock(), **options)
+
+    def test_legacy_campaign_profile_cannot_admit_local_observation_packets(self):
+        pair = NativePipePair()
+        host, guest = pair.pipe(b'H'), pair.pipe(b'G')
+        host.epoch = guest.epoch = EPOCH
+        view = {**observation(10, {guid(1): enemy(37)}),
+                'campaign_area': {'scenario': 0, 'map': 347, 'area': 0}, 'death_observations': {}}
+        deadline = time.monotonic() + .3
+        stop = Mock(is_set=lambda: time.monotonic() >= deadline)
+        delivered = []
+        def run(pipe, role, **options):
+            try:
+                transfer.follow_enemy_live(pipe, role, SESSION, REQUEST, Mock(latest=view), None,
+                                           campaign=True, death_evidence=True, stop=stop, **options)
+            except ValueError as exc:
+                if str(exc) != 'snapshot exchange was cancelled': raise
+        with (patch.object(transfer, 'LIVE_INTERVAL', .01), patch.object(transfer, 'LIVE_TIMEOUT', .05),
+              ThreadPoolExecutor(max_workers=2) as pool):
+            serving = pool.submit(run, host, b'H')
+            run(guest, b'G', emit=delivered.append, observation_only=True)
+            serving.result()
+        self.assertTrue(delivered)
+        self.assertFalse(any(sample['available'] for sample in delivered))
+
     def test_multichunk_live_view_heartbeat_and_source_loss(self):
         pair = NativePipePair()
         host, guest = pair.pipe(b'H'), pair.pipe(b'G')

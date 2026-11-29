@@ -175,6 +175,7 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
     expected_lobby = 'owned' if role == b'H' else 'joined'
     combat_stop = threading.Event()
     combat_worker = None
+    observation_worker = None
     transitions = []
     link = None
 
@@ -244,6 +245,13 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
         combat_worker.start()
         return combat_worker
 
+    def start_observation():
+        nonlocal observation_worker
+        observation_worker = threading.Thread(
+            target=_follow_local_enemy_observations, daemon=True,
+            args=(data, role, policy, receipt, local_binding, combat_stop, verify_protection))
+        observation_worker.start()
+
     combat_pipe, combat_epoch = None, None
     try:
         record('waiting_for_native_pause')
@@ -307,13 +315,16 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
             try:
                 _watch_campaign_release(data, link, receipt, scope['guard_run_id'], save_directory, stop,
                                         record=record, **local_options,
-                                        start_combat=start_combat if combat_pipe is not None else None)
+                                        start_combat=start_combat if combat_pipe is not None else None,
+                                        **({'start_observation': start_observation} if local_options else {}))
             finally:
                 combat_stop.set()
                 if checkpoint_worker is not None:
                     checkpoint_worker.join()
                 if combat_worker is not None:
                     combat_worker.join()
+                if observation_worker is not None:
+                    observation_worker.join(timeout=2)
     except (OSError, ValueError, KeyError) as exc:
         if not stop.is_set():
             record('failed', str(exc))
@@ -321,7 +332,7 @@ def _confirm_loaded_campaign(data, game_pid, role, policy, save_directory, stop,
 
 
 def _watch_campaign_release(data, link, receipt, guard_run_id, save_directory, stop, *, record, start_combat=None,
-                            local_binding=None):
+                            local_binding=None, start_observation=None):
     from readonly_save_control import read_active_guard
 
     deadline = time.monotonic() + 20
@@ -354,6 +365,11 @@ def _watch_campaign_release(data, link, receipt, guard_run_id, save_directory, s
                     paired = True
                     if start_combat is not None:
                         combat = start_combat()
+                    if start_observation is not None:
+                        try:
+                            start_observation()
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            record('enemy_observation_unavailable', str(exc))
                 deadline = time.monotonic() + 4
             elif local_released:
                 record('peer_release_received' if peer_seen else 'local_released')
@@ -372,6 +388,46 @@ def _watch_campaign_release(data, link, receipt, guard_run_id, save_directory, s
                 peer_seen = True
                 record('peer_release_received')
         stop.wait(0.2)
+
+
+def _follow_local_enemy_observations(data, role, policy, receipt, binding, stop, verify_protection):
+    """Optional read-only stream: loss never changes the campaign release."""
+    from local_enemy_observation import LocalEnemyFeed, ObservationFile
+    from pose_bridge import lock_data_directory
+    from steam_pose_bridge import SteamPipe
+    from steam_snapshot_transfer import follow_enemy_live
+    from enemy_live import unavailable_view
+
+    try:
+        with lock_data_directory(data, stream='combat'):
+            output = ObservationFile(data, policy, receipt)
+            try:
+                pipe = SteamPipe(binding['game_pid'], stream='combat')
+                pipe.receive()
+                epoch = pipe.epoch
+                if pipe.role != role or epoch is None:
+                    raise ValueError('local enemy observation requires the current Steam role and epoch')
+                verify_protection(pipe)
+                feed = LocalEnemyFeed(data, policy, receipt, binding)
+                next_check = 0.0
+                class ObservationStop:
+                    def is_set(self):
+                        nonlocal next_check
+                        if stop.is_set():
+                            return True
+                        now = time.monotonic()
+                        if now >= next_check:
+                            verify_protection(pipe)
+                            next_check = now + .5
+                        return False
+                follow_enemy_live(pipe, role, policy['lobby_load']['session_id'], policy['lobby_load']['attempt_id'],
+                                  feed, None, campaign=True, death_evidence=True, observation_only=True,
+                                  publish=output.publish, stop=ObservationStop(), expected_epoch=epoch,
+                                  on_exchange=(lambda: output.publish(feed.latest, feed)) if role == b'H' else None)
+            finally:
+                output.publish(unavailable_view('stopped' if stop.is_set() else 'stream_interrupted'))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+        print('Lesende Gegnerbeobachtung beendet: ' + str(exc), file=sys.stderr, flush=True)
 
 
 def _follow_campaign_enemies(pipe, role, epoch, data, request_id, scope, reference, stop, verify_protection):

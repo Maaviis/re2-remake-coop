@@ -1,6 +1,7 @@
 """Stage scoped native enemy observations as a diagnostic v1 snapshot."""
 
 import math
+import re
 
 from guest_pose import FLOAT32_MAX
 from load_witness import GUID, LoadStateFile, _integer
@@ -106,8 +107,8 @@ def _enemy_rows(value):
         raise ValueError('active enemy count does not match the registry')
 
 
-def _enemy_state(value):
-    campaign_fields = {'campaign_area', 'campaign_visit', 'campaign_death_callbacks', 'interruption'}
+def _enemy_state(value, *, native_local=False):
+    campaign_fields = {'campaign_area', 'campaign_visit', 'campaign_death_callbacks', 'campaign_binding', 'interruption'}
     _fields(value, _SUMMARY_FIELDS | {'checkpoint', 'entries', 'stored_entries'}
             | (value.keys() & campaign_fields if isinstance(value, dict) else set()))
     if 'campaign_area' in value:
@@ -118,6 +119,22 @@ def _enemy_state(value):
     if 'campaign_visit' in value and ('campaign_area' not in value
             or not isinstance(value['campaign_visit'], str) or not 0 < len(value['campaign_visit']) <= 128):
         raise ValueError('invalid native enemy area visit')
+    if 'campaign_binding' in value:
+        binding = value['campaign_binding']
+        fields = {'request_id', 'session_id', 'attempt_id', 'release_id', 'snapshot_epoch',
+                  'game_pid', 'role', 'revision', 'local_player', 'local_scene'}
+        if (not isinstance(binding, dict) or binding.keys() != fields
+                or any(not isinstance(binding[key], str) or not v1.REQUEST_ID.fullmatch(binding[key])
+                       for key in ('request_id', 'session_id', 'attempt_id', 'release_id'))
+                or not isinstance(binding['snapshot_epoch'], str)
+                or re.fullmatch('[0-9a-f]{16}', binding['snapshot_epoch']) is None
+                or binding['role'] not in ('H', 'G')
+                or any(not _integer(binding[key], 1, 0xffffffff) for key in ('game_pid', 'revision'))
+                or any(not isinstance(binding[key], str) or not 1 <= len(binding[key]) <= 20 or not binding[key].isascii()
+                       or not binding[key].isdecimal() or not 0 < int(binding[key]) < 2**64
+                       for key in ('local_player', 'local_scene'))
+                or 'campaign_visit' not in value):
+            raise ValueError('invalid native enemy campaign binding')
     if 'campaign_death_callbacks' in value:
         callbacks = value['campaign_death_callbacks']
         if callbacks is None:  # An empty REFramework table can serialize as null.
@@ -136,7 +153,8 @@ def _enemy_state(value):
     checkpoint = value['checkpoint']
     _members(checkpoint, signed=('scenario', 'location'), other=('game_guid', 'save_guid'))
     _guid(checkpoint['game_guid'])
-    _guid(checkpoint['save_guid'])
+    if not (native_local and checkpoint['save_guid'] == _ZERO_GUID):
+        _guid(checkpoint['save_guid'])
     _enemy_rows(value)
 
 

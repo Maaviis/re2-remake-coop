@@ -148,12 +148,16 @@ def transfer(transport, role, session_id, request_id, *, capture=None, verify=No
 
 def follow_enemy_live(transport, role, session_id, request_id, feed, updates, *, emit=None, publish=None,
                       death_evidence=False, campaign=False, stop=None, expected_epoch=None, hits=None,
-                      on_exchange=None):
+                      on_exchange=None, observation_only=False):
     """Exchange paced active-enemy views on a fixed Steam peer epoch."""
     epoch = transport.epoch
     if epoch is None or (expected_epoch is not None and epoch != expected_epoch):
         raise ValueError('live enemy observations require a confirmed snapshot link')
-    profile = b're2-campaign-enemies-v3' if campaign else (b're2-enemy-live-v2' if death_evidence else b're2-enemy-live-v1')
+    if observation_only and (not campaign or hits is not None):
+        raise ValueError('local enemy observation profile cannot carry damage intents')
+    profile = (b're2-local-enemy-observations-v1' if observation_only else
+               b're2-campaign-enemies-v3' if campaign else
+               b're2-enemy-live-v2' if death_evidence else b're2-enemy-live-v1')
     lane = sha256(profile + bytes.fromhex(session_id + request_id)).digest()[:16]
     current, published, last_available = None, None, None
     sequence, highest_request = 0, 0
@@ -169,7 +173,9 @@ def follow_enemy_live(transport, role, session_id, request_id, feed, updates, *,
         now = time.monotonic()
         if now >= next_poll:
             feed.poll()
-            next_poll = now + POLL_INTERVAL
+            # Native campaign enemies publish once per second. The optional
+            # local view uses the live exchange cadence; legacy sampling stays unchanged.
+            next_poll = now + (LIVE_INTERVAL if observation_only else POLL_INTERVAL)
 
     def campaign_request(number):
         counter = number.to_bytes(4, 'big')
@@ -180,6 +186,8 @@ def follow_enemy_live(transport, role, session_id, request_id, feed, updates, *,
         number = int.from_bytes(request[:4], 'big')
         if number <= highest_request or request != campaign_request(number):
             return False
+        if observation_only and attachment:
+            raise ValueError('local enemy observation profile cannot carry damage attachments')
         incoming_attachment = attachment
         sequence = highest_request = number
         return True
@@ -220,6 +228,8 @@ def follow_enemy_live(transport, role, session_id, request_id, feed, updates, *,
         if campaign:
             token = state['flags'][_HIT_CHALLENGE]
             challenge = b''
+            if observation_only and token is not None:
+                raise ValueError('local enemy observation profile cannot carry damage challenges')
             if token is not None:
                 if not sample['available'] or not isinstance(token, str) or len(token) != 2 * CHALLENGE_BYTES:
                     raise ValueError('invalid campaign hit window')
