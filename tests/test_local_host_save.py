@@ -72,6 +72,12 @@ class LocalSaveStartTests(unittest.TestCase):
         self.assertTrue(stale.is_dir())
 
     def test_connected_bridges_stage_new_game_without_a_save_profile(self):
+        self._connected_local_campaign(host_skip=False)
+
+    def test_opt_in_transfers_both_host_ends_during_local_native_intro(self):
+        self._connected_local_campaign(host_skip=True)
+
+    def _connected_local_campaign(self, host_skip):
         class LocalPeer(DirectPeer):
             def forbidden(self, *args):
                 raise AssertionError("local new game accessed the old storage path")
@@ -81,6 +87,8 @@ class LocalSaveStartTests(unittest.TestCase):
             def send(self, message):
                 if message['type'] in ('cutscene_poll', 'cutscene_reply'):
                     raise AssertionError(f"{self.role!r} used scene control in a local-save campaign")
+                if message['type'].startswith('host_skip_') and not host_skip:
+                    raise AssertionError("default native playback transmitted a skip")
                 super().send(message)
 
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -92,6 +100,8 @@ class LocalSaveStartTests(unittest.TestCase):
             data = root / role.decode()
             data.mkdir()
             peers.append(LocalPeer(role, 100+i, None, wire[i], wire[1-i], data))
+            if host_skip:
+                write_json(data / 're2_coop_host_skip_config.json', {'schema': 1, 'enabled': True})
             write_json(data / 're2_coop_cutscene_peer.json', {
                 'schema': 1, 'game_pid': 90+i, 'role': (b'G' if i == 0 else b'H').decode(),
                 'attempt_id': 'd'*32, 'local_run_id': 'c'*32, 'at': int(time.time()),
@@ -189,6 +199,14 @@ class LocalSaveStartTests(unittest.TestCase):
             self.assertEqual(*attempts)
             for peer in peers:
                 peer.native_start.set()
+            if host_skip:
+                ends = [{'event': 20011, 'occurrence': 1}, {'event': 10001, 'occurrence': 1}]
+                policy = json.loads((host.data / 're2_coop_save_policy.json').read_bytes())
+                write_json(host.data / 're2_coop_host_skip_local.json', {
+                    'schema': 1, 'game_pid': 100, 'session_id': policy['lobby_load']['session_id'],
+                    'attempt_id': attempts[0], 'stage': policy['id'], 'events': ends})
+                received = guest.data / 're2_coop_host_skip_peer.json'
+                wait(guest, lambda _: received.is_file() and json.loads(received.read_bytes())['events'] == ends)
             for peer in peers:
                 wait(peer, lambda s: s['lobby']['data']['load_check'].get('reason') == 'start_window_expired')
                 self.assertFalse((peer.data / 're2_coop_cutscene_peer.json').exists())

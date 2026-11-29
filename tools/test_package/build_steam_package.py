@@ -24,6 +24,7 @@ LOBBY_FILES = (
     'reframework/autorun/re2_coop_guest_equipment.lua',
     'reframework/autorun/re2_coop/guest_equipment.lua',
     'reframework/autorun/re2_coop_cutscenes.lua',
+    'reframework/autorun/re2_coop/host_skip.lua',
     'reframework/autorun/re2_coop/cutscenes.lua',
     'reframework/autorun/re2_coop/cutscene_test_peer.lua',
     'reframework/autorun/re2_coop/scene_replay.lua',
@@ -61,7 +62,7 @@ BRIDGE_FILES = (
     'guest_checkpoint_archive.py',
     'checkpoint_transfer.py', 'checkpoint_transfer_binding.py', 'checkpoint_archive_link.py', 'checkpoint_start.py',
     'door_witness.py', 'enemy_live.py', 'enemy_witness.py', 'guest_enemy_file.py', 'interrupted_checkpoint.py',
-    'coop_diagnostics.py', 'guest_equipment_format.py', 'guest_equipment_link.py', 'guest_equipment_store.py',
+    'coop_diagnostics.py', 'guest_equipment_format.py', 'guest_equipment_link.py', 'guest_equipment_store.py', 'host_skip_link.py',
     'guest_pose.py', 'load_preflight.py', 'load_witness.py', 'lobby_control.py', 'lobby_sync.py', 'observer.py',
     'pose_bridge.py', 'prepared_checkpoint.py', 'prepared_load_pause.py', 'readonly_save_control.py',
     'save_catalog.py', 'steam_pose_bridge.py', 'steam_snapshot_transfer.py',
@@ -124,7 +125,11 @@ def create_steam_archive(package, output):
         '   Überspringen. Beide prüfen fortgesetztes Bild und Ton, Menü und Steuerung.\n'
         '   An der Tankstelle Rollen tauschen beim Beobachten: fünf Sekunden stehen, gehen,\n'
         '   laufen, anhalten und zielen. Outfit, Kopf, VP70 und Taschenlampe vergleichen.\n'
-        '   Den gemeinsamen Host-Skip und räumlichen Spielerton enthält dieser Kandidat noch nicht.\n'
+        '   Nach Phase C für den separaten Host-Skip-Test bei geschlossenem RE2 auf beiden PCs in\n'
+        '   reframework/data/re2_coop_host_skip_config.json {"schema":1,"enabled":true} speichern.\n'
+        '   Neu starten. Nur der Host wählt in Trucker-Intro und Autofahrt nativ Überspringen.\n'
+        '   Auf beiden PCs Bild, Ton und Steuerung prüfen. Zum Rückwechsel Testdatei entfernen.\n'
+        '   Räumlicher Spielerton ist weiterhin offen.\n'
         'Dieser Build erprobt den gemeinsamen Neustart. Das gemeinsame Fortsetzen eines\n'
         'vorhandenen lokalen Host-Spielstands ist noch offen.\n'
         'Gemeinsames Protokoll beim Host: reframework/data/re2_coop_logs/<Sitzungs-ID>/timeline.jsonl.\n'

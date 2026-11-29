@@ -4,6 +4,7 @@ if reframework:get_game_name() ~= 're2' or sdk.get_tdb_version() ~= 70 then retu
 local campaign = require('re2_coop.campaign_pose_scope')
 local original, block = sdk.PreHookResult.CALL_ORIGINAL, sdk.PreHookResult.SKIP_ORIGINAL
 local armed = false
+local follow
 
 local function menu_command(owner, name)
     local method = assert(owner:get_method(name), name)
@@ -15,6 +16,15 @@ end
 local function intercept(skip, resume, movie)
     sdk.hook(skip, function(args)
         if not armed then return original end
+        if follow and not movie then
+            local manager = sdk.to_managed_object(args[2])
+            if manager and follow.dispatching == manager:get_address() and follow.thread == thread.get_id() then
+                return original
+            end
+            local ok, call = pcall(follow.begin_host_menu, manager)
+            if ok then thread.get_hook_storage().re2_host_menu = call
+            else log.warn('RE2_COOP_CUTSCENE host menu observation: ' .. tostring(call)) end
+        end
         local guest
         if campaign.local_guest_start then guest = campaign.local_guest_start() end
         if guest == nil then
@@ -29,7 +39,16 @@ local function intercept(skip, resume, movie)
         local ok, err = pcall(resume.call, resume, manager)
         if not ok then log.warn('RE2_COOP_CUTSCENE guest menu resume failed: ' .. tostring(err)) end
         return block
-    end, function(value) return value end)
+    end, function(value)
+        if follow and not movie then
+            local call=thread.get_hook_storage().re2_host_menu
+            if call then
+                local ok,err=pcall(follow.end_host_menu,call)
+                if not ok then log.warn('RE2_COOP_CUTSCENE host menu result: '..tostring(err)) end
+            end
+        end
+        return value
+    end)
 end
 
 local ok, err = pcall(function()
@@ -43,3 +62,8 @@ local ok, err = pcall(function()
     armed = true
 end)
 if not ok then log.warn('RE2_COOP_CUTSCENE guest menu hooks unavailable: ' .. tostring(err)) end
+local read, config = pcall(json.load_file, 're2_coop_host_skip_config.json')
+if armed and read and type(config) == 'table' and config.schema == 1 and config.enabled == true then
+    local installed, result = pcall(function() return require('re2_coop.host_skip').install(campaign) end)
+    if installed then follow = result else log.warn('RE2_COOP_CUTSCENE host skip unavailable: ' .. tostring(result)) end
+end

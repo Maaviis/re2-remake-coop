@@ -94,6 +94,27 @@ class DiagnosticTests(unittest.TestCase):
         for private in (b'private_identifier', b'private_name', b'PrivateHistory'):
             self.assertNotIn(private, wire_packet)
 
+    def test_host_timeline_receives_native_skip_result_with_scene_and_occurrence(self):
+        stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+        guest_statuses = ['guest native request 20011/1',
+                          'guest cleanup 20011/1 native_skipped=true',
+                          'guest cleanup 10001/2 native_skipped=false']
+        with self.host.engine.open('a') as log:
+            print(f'[{stamp}] [REFramework] [info] RE2_COOP_CUTSCENE host native end 20011/1', file=log)
+        with self.guest.engine.open('a') as log:
+            for detail in [*guest_statuses, 'guest native request 12345/1', 'guest native request 10001/0',
+                           'guest cleanup 20011/1 native_skipped=true C:/Users/private_name/re2']:
+                print(f'[{stamp}] [REFramework] [info] RE2_COOP_CUTSCENE {detail}', file=log)
+        self.guest.tick(self.pipe, self.scope, {}, None, 1)
+        wire_packet = v1.encode(self.pipe.send.call_args.args[0], steam_pose=True)
+        self.host.tick(self.pipe, self.scope, {}, v1.decode(wire_packet, steam_pose=True), 1)
+        details = [(row['role'], row['detail']) for row in self.read_host() if row['component'] == 'CUTSCENE']
+        self.assertCountEqual(details, [
+            ('Host', 'info host native end 20011/1'),
+            *(('Gast', f'info {status}') for status in guest_statuses),
+        ])
+        self.assertNotIn(b'private_name', wire_packet)
+
     def test_diagnostic_send_error_preserves_buffered_gameplay(self):
         pipe = SteamPipe(42)
         pipe.epoch = b'epoch001'

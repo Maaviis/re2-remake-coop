@@ -14,9 +14,15 @@ from protocol import v1
 ENGINE_LINE = re.compile(
     rb"^\[([\d-]+ [\d:.]+)\] \[REFramework\] \[(info|warning|error|critical)\] "
     rb"(?:\[Plugin\] )?RE2_COOP_([A-Z_]{1,32}) (.*)$")
+CUTSCENE_INTRO_OCCURRENCE = r"(?:20011|10001)/[1-9][0-9]{0,15}"
 # Only project-owned diagnostic formats may carry native text across the link.
 ENGINE_DETAIL = {
-    "CUTSCENE": r"(?:(?:peer |menu )?evt_\d{1,8}/\d{1,8}/(?:waiting/|playing/|ended/)?\d{1,8}/(?:none|request|accept|decline|host_skipped)|native skip requested: (?:skipEventPauseUI|skip|requestSkip))",
+    "CUTSCENE": (
+        r"(?:(?:peer |menu )?evt_\d{1,8}/\d{1,8}/(?:waiting/|playing/|ended/)?\d{1,8}/"
+        r"(?:none|request|accept|decline|host_skipped)|native skip requested: (?:skipEventPauseUI|skip|requestSkip)|"
+        rf"(?:host native end|guest native request) {CUTSCENE_INTRO_OCCURRENCE}|"
+        rf"guest cleanup {CUTSCENE_INTRO_OCCURRENCE} native_skipped=(?:true|false))"
+    ),
     "CAMPAIGN_POSE": r"[a-z_]{1,64}",
     "CAMPAIGN_AVATAR": r"[a-z_]{1,64}",
     "GUEST_EQUIPMENT": r"[a-z_]{1,64}",

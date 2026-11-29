@@ -56,6 +56,23 @@ local cached_lobby, cached_peer, cached_peer_release
 local consumed_attempts = {}
 local last_policy, last_report, last_command, prepared_load
 if area_ok then
+    area_module.local_scene_start = function()
+        local held = guard.local_mode and guard.active and guard.local_binding
+        local scope = prepared_load and prepared_load.new_game and prepared_load.scope
+        if held and scope and scope.game_pid == held.game_pid and scope.role == held.local_role
+            and scope.session_id == held.session_id and scope.membership.revision == held.revision
+            and last_policy and loader.request_id == last_policy
+            and (loader.phase == 'loading' or loader.phase == 'scene_loaded') then
+            local now = os.time()
+            local peer_current = cached_peer and cached_peer.game_pid == held.game_pid
+                and cached_peer.role == held.local_role and cached_peer.revision == held.revision
+                and type(cached_peer.at) == 'number' and now >= cached_peer.at and now-cached_peer.at <= 2
+            -- The native intro can play before the first world observation. Leave
+            -- an active hold and every joint release/rehold transition to its owner.
+            return scope, last_policy, peer_current and load_pause and (load_pause.phase == 'waiting_for_scene'
+                or load_pause.phase == 'released' and load_pause.reason == '')
+        end
+    end
     area_module.local_guest_start = function()
         return area_module.owns_guest_start(guard,loader,last_policy,prepared_load)
     end

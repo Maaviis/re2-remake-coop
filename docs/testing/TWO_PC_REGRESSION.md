@@ -9,6 +9,14 @@
 5. Auf beiden PCs die ursprünglichen privaten Spielstände gegen ihre Sicherung prüfen, separat den erwarteten Autosave des isolierten Hosts dokumentieren. Drei erfolgreiche vollständige Durchläufe mit demselben Paket belegen den stabilen Vergleichsstand. Der Host-Skip erhält erst danach einen eigenen Kandidaten und eine eigene Abnahme.
 
 
+### Separater Phase-D-Versuch für die beiden Kamera-Intros
+
+Nach bestandener Phase C bei geschlossenem RE2 auf beiden Test-PCs in `reframework/data/re2_coop_host_skip_config.json` genau `{"schema":1,"enabled":true}` speichern. Beide starten dasselbe Paket neu. Ohne diese Testdatei bleibt die gemeinsame Skip-Funktion aus. Zum Rückwechsel bei geschlossenem Spiel die Testdatei entfernen.
+
+1. Leon A neu starten. Der Gast lässt seine Eingabe unberührt. Der Host wählt im nativen Menü der Truckerszene (`20011`) und anschließend in der Autofahrt (`10001`) jeweils Überspringen. Ereignis und Vorkommen für beide Rollen protokollieren. In einem zweiten Durchlauf den Gast später in die Szene kommen lassen. In einem weiteren Versuch bleibt der Host in der Szene, während der Gast selbst im Menü Überspringen wählt. Die Wiedergabe muss dann auf beiden weiterlaufen.
+2. Pro Vorkommen im lokalen REFramework-Log auf dem Host `host native end` und auf dem Gast `guest native request` sowie `guest cleanup … native_skipped=true` prüfen. Die gemeinsame Zeitleiste zeigt `guest_received` für den technischen Empfang. Zeitpunkte des sichtbaren Schnitts, Ton der Folgeszene und selbstständige Steuerung an der Tankstelle auf beiden PCs festhalten. Fehlenden Cleanup, anhaltende Pause und Schwarzbild separat aufzeichnen.
+3. Die übrigen Filmplayer und Kameraereignisse bleiben im nativen Ablauf. Bei einem abgebrochenen oder neu gestarteten Kampagnenversuch darf das vorige Vorkommen keinen Skip auslösen. Die Abnahme umfasst R08–R14 und R17. Für den aktuellen Kandidaten stehen native Einzel- und Zwei-PC-Abnahme aus.
+
 ### Zusatzprüfung für die Partnerdarstellung
 
 Die Schritte 1–5 oben bleiben der Abnahmelauf für native Szenen. In einem separaten Versuch öffnet **nur der Gast** während des Trucker-Intros und der Autofahrt jeweils das native Pausenmenü und bestätigt Überspringen. Erwartet werden fortgesetzte Wiedergabe mit Ton auf beiden PCs, ein geschlossenes Gastmenü und danach unabhängige Steuerung. Der Host lässt die Szene laufen. Gemeinsames Überspringen ist deaktiviert.

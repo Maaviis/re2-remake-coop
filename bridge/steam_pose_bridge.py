@@ -13,6 +13,7 @@ from coop_diagnostics import SessionDiagnostics
 from session_replay import SceneRecorder
 
 from guest_equipment_link import GuestEquipmentLink, MAGIC as EQUIPMENT_MAGIC
+from host_skip_link import HostSkipLink, enabled as host_skip_enabled
 from guest_pose import FLOAT32_MAX, PoseFile, validate_player_id
 from campaign_setup import LocalHostSaveSession, steam_save_from_local
 from checkpoint_archive_link import CheckpointArchiveLink
@@ -607,7 +608,7 @@ class SteamPipe:
                 message = v1.decode(reply[PIPE_HEADER_SIZE:], steam_pose=True)
             except v1.ProtocolError:
                 return None
-            if message["type"] not in ("cutscene_poll", "cutscene_reply"):
+            if message["type"] not in ("cutscene_poll", "cutscene_reply", *v1.HOST_SKIP_TYPES):
                 return None
         return reply[PIPE_HEADER_SIZE:] or None
 
@@ -631,10 +632,10 @@ class SteamPipe:
         return self._pending_poses.popleft()
 
     def send(self, message):
-        self.send_payload(_encode(message), diagnostic=message["type"] in ("coop_log", "coop_log_ack"),
-                          scene=message["type"] in ("cutscene_poll", "cutscene_reply"))
+        self.send_payload(_encode(message), optional=message["type"] in ("coop_log", "coop_log_ack", *v1.HOST_SKIP_TYPES),
+                          scene=message["type"] in ("cutscene_poll", "cutscene_reply", *v1.HOST_SKIP_TYPES))
 
-    def send_payload(self, payload, *, diagnostic=False, scene=False):
+    def send_payload(self, payload, *, optional=False, scene=False):
         if not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_PAYLOAD:
             raise ValueError("invalid RE2 Steam payload")
         try:
@@ -645,7 +646,7 @@ class SteamPipe:
             if response != b"S":
                 raise OSError("RE2 Steam send failed or the peer changed")
         except OSError:
-            if not diagnostic:
+            if not optional:
                 self._pending_poses.clear()
             raise
 
@@ -835,6 +836,9 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
     peer_campaign_seen = peer_new_seen = float('-inf')
     scenes = (CutsceneLink(data, getattr(transport, "game_pid", None), role)
               if prepare_new_campaign and not local_saves else None)
+    host_skip = prepare_new_campaign and local_saves and host_skip_enabled(data)
+    if host_skip:
+        scenes = HostSkipLink(data, getattr(transport, "game_pid", None), role)
     equipment = GuestEquipmentLink(data, getattr(transport, "game_pid", None), role) if prepare_new_campaign else None
     diagnostics = (SessionDiagnostics(data, transport.game_pid, role.decode(), lobby_files.source_commit)
                    if lobby_files and type(getattr(transport, "game_pid", None)) is int else None)
@@ -1474,7 +1478,10 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                     live = _active_cutscene_guard(data, receipt_scope, scene_stage[2], selection["new_game"],
                                                   load_source.campaign_binding)
                     next_scene_guard = now + .25
-                scenes.bind(scope if live or prepared_start else None, live)
+                if host_skip:
+                    scenes.bind(scope, live, stage=scene_stage[2])
+                else:
+                    scenes.bind(scope if live or prepared_start else None, live)
             else:
                 scenes.bind(None, False)
         if (campaign_ready and link_ready and check and check.get("campaign_start") is True
@@ -1555,7 +1562,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
         if scenes is not None:
             scenes.clear()
             lifecycle.callback(scenes.clear)
-        elif local_saves:
+        if local_saves:
             # Older builds left a scene receipt in this data directory. Native
             # playback has no dependency on that file or its current readers.
             with suppress(OSError):
@@ -1642,8 +1649,10 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                 if message and message["type"] in ("coop_log", "coop_log_ack"):
                     diagnostic_message, message = message, None
                 scene_message = None
-                if message and message["type"] in ("cutscene_poll", "cutscene_reply"):
-                    scene_message, message = message, None
+                if message and message["type"] in ("cutscene_poll", "cutscene_reply", *v1.HOST_SKIP_TYPES):
+                    if (message["type"] in v1.HOST_SKIP_TYPES) == bool(host_skip):
+                        scene_message = message
+                    message = None
                 if message and message["type"] == "guest_prepare_status":
                     link = (message["session_id"], message["request_id"])
                     if (host and prepared_revision and link == ready_request()
