@@ -36,6 +36,7 @@ function M.new_lookup()
     local info_type = sdk.find_type_definition(info_name)
     local ctor = checked_method(info_type, '.ctor()', 'System.Void')
     local name = checked_method(info_type, 'get_MotionName', 'System.String')
+    local duration_ok, duration = pcall(checked_method, info_type, 'get_MotionEndFrame', 'System.Single')
     local default = checked_method(motion,
         'getMotionInfo(System.UInt32, System.UInt32, via.motion.MotionInfo)',
         'System.Boolean', 'System.UInt32', 'System.UInt32', info_name)
@@ -45,17 +46,21 @@ function M.new_lookup()
     -- This reference is owned by Lua for the lifetime of the active avatar.
     local info = assert(sdk.create_instance_global(info_name))
     ctor:call(info)
-    return {info=info, name=name, default=default, typed=typed}
+    return {info=info, name=name, duration=duration_ok and duration or nil, default=default, typed=typed}
 end
 
-function M.read_name(lookup, motion, bank, id, kind)
+function M.read_clip(lookup, motion, bank, id, kind)
     local found
     if kind == -1 then
         found = lookup.default:call(motion, bank, id, lookup.info)
     else
         found = lookup.typed:call(motion, bank, kind, id, lookup.info)
     end
-    if found == true then return lookup.name:call(lookup.info) end
+    if found ~= true then return nil end
+    local name = lookup.name:call(lookup.info)
+    if not lookup.duration then return name end
+    local ok, duration = pcall(lookup.duration.call, lookup.duration, lookup.info)
+    return name, ok and duration or nil
 end
 
 return M

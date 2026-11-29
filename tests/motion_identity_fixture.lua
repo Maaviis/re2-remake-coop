@@ -5,6 +5,7 @@ local definitions = {
     ['via.motion.MotionInfo'] = {
         ['.ctor()'] = {'System.Void', {}},
         get_MotionName = {'System.String', {}},
+        get_MotionEndFrame = {'System.Single', {}},
     },
     ['via.motion.Motion'] = {
         ['getMotionInfo(System.UInt32, System.UInt32, via.motion.MotionInfo)'] = {

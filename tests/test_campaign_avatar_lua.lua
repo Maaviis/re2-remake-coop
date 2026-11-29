@@ -25,11 +25,12 @@ local function fixture(scenario, preview)
         return source
     end}
     local node = {call=function(_, name)
+        local kind = f.highest_bank_type or f.bank_type
         if name=='get_MotionBankID' then return 1000 end
         if name=='get_MotionID' then return f.motion_id or 160 end
-        if name=='get_MotionBankType' then return (f.node_type_mismatch and f.bank_type==5 and 9 or f.bank_type) & 0xffffffff end
+        if name=='get_MotionBankType' then return (f.node_type_mismatch and kind==5 and 9 or kind) & 0xffffffff end
         assert(name=='get_MotionName')
-        if f.variant_names then return f.variant_names[f.bank_type] end
+        if f.variant_names then return f.variant_names[kind] end
         if f.variant and f.bank_type~=4 then return 'wrong_native_variant' end
         return f.clip_name or exact
     end}
@@ -46,7 +47,7 @@ local function fixture(scenario, preview)
             f.blends=(f.blends or 0)+1
             f.changes=f.changes+1
         elseif name=='get_HighestWeightMotionNode' then return node
-        elseif name=='get_EndFrame' then return 100
+        elseif name=='get_EndFrame' then return f.layer_end_frame or 100
         elseif name=='get_Frame' then return f.invalid_frame and 0/0 or f.frame or 0
         elseif name=='set_Frame(System.Single)' then
             f.frame=a
@@ -89,11 +90,13 @@ local function fixture(scenario, preview)
                 'native metadata queried before the owned motion was ready')
             if f.fail_motion_info then error('native motion metadata is not yet readable') end
             d.name=f.variant_names[b]
+            d.end_frame=f.variant_end_frames and f.variant_end_frames[b]
             return d.name~=nil
         elseif name=='getMotionInfo(System.UInt32, System.UInt32, via.motion.MotionInfo)' then
             assert(f.ready and c.initialized and a==1000 and b==160,
                 'native metadata queried before the owned motion was ready')
             c.name=f.variant_names[-1]
+            c.end_frame=f.variant_end_frames and f.variant_end_frames[-1]
             return c.name~=nil
         elseif name=='setupMotionBank()' then f.bank_setups=(f.bank_setups or 0)+1
         else assert(name=='setLayerCount(System.UInt32)') end
@@ -228,7 +231,9 @@ local function fixture(scenario, preview)
                 f.motion_infos=(f.motion_infos or 0)+1
                 return {call=function(self, method)
                     if method=='.ctor()' then self.initialized=true; return end
-                    assert(method=='get_MotionName' and self.initialized)
+                    assert(self.initialized)
+                    if method=='get_MotionEndFrame' then return self.end_frame end
+                    assert(method=='get_MotionName')
                     return self.name
                 end}
             end,
@@ -611,6 +616,111 @@ for _, names in ipairs({
     assert(f.speed>1 and f.changes==2, 'the new loop must converge without restarting playback')
     f.pose.observer_sequence, f.pose.motion.frame, f.clock = 3, 24, 1.2
     assert(f.update() and f.frame==4 and f.frame_writes==writes and f.changes==2)
+end
+
+for _, late in ipairs({false,true}) do
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[4]=exact, [5]='native_interaction_once'}
+    f.variant_end_frames = {[4]=100, [5]=200}
+    f.allow_positioned_transition = true
+    f.pose.motion.bank_type, f.pose.observer_run_id = 4, 'typed-run'
+    f.update(); f.update(); assert(f.update() and f.drawn)
+    local writes=f.frame_writes
+
+    f.pose.motion.bank_type, f.pose.motion.name, f.pose.motion.frame = 5, 'native_interaction_once', 20
+    f.pose.observer_sequence, f.clock = 2, 1.05
+    assert(f.update() and f.blends==1 and f.start_frame==80 and f.drawn,
+        'a verified native crossfade must start at the observed phase in the receiver duration')
+
+    f.pose.motion.frame, f.pose.observer_sequence = 30, 3
+    f.clock, f.frame, f.layer_end_frame = late and 1.30 or 1.10, 84, 200
+    assert(f.update() and f.drawn and f.frame_writes==writes and f.frame==84,
+        'the first confirmed frame of a phase-seeded one-shot must keep native progression')
+    if not late then
+        f.pose.motion.frame, f.pose.observer_sequence, f.clock, f.frame = 37, 4, 1.15, 90
+        assert(f.update() and f.drawn and f.frame_writes==writes and f.frame==90,
+            'a more recent observation must preserve the native progression during the blend')
+    end
+    f.pose.motion.frame, f.pose.observer_sequence, f.clock = 4, 5, 1.35
+    assert(f.update() and f.frame_writes==writes+1 and f.frame==16,
+        'a restart of the same one-shot must align normally after the blend')
+end
+
+for _, receiver_type in ipairs({-1,4}) do
+    local f=fixture(0)
+    local name='native_action_once'
+    f.active_bank_types = {4, 5, 6}
+    local default_candidate = receiver_type==-1
+    local source_type, next_type = 4, 5
+    if not default_candidate then source_type, next_type = 5, 4 end
+    f.variant_names = {[4]=name, [5]='wrong_type_five_clip', [6]=name,
+        [-1]=default_candidate and name or 'wrong_default_clip'}
+    f.variant_end_frames = {[4]=100, [6]=200, [-1]=200}
+    f.allow_positioned_transition = true
+    f.pose.motion.bank_type, f.pose.motion.name, f.pose.observer_run_id = source_type, name, 'ambiguous-run'
+    f.update(); f.update(); assert(f.update() and f.drawn and f.bank_type==4)
+    local writes=f.frame_writes
+
+    f.pose.motion.bank_type, f.pose.motion.frame, f.pose.observer_sequence = next_type, 20, 2
+    f.highest_bank_type, f.clock = 4, 1.05
+    assert(f.update() and f.bank_type==receiver_type and f.blends==1 and f.start_frame==0,
+        'a candidate that already matches the outgoing node must use the existing zero start')
+    f.pose.motion.frame, f.pose.observer_sequence, f.clock, f.frame = 24, 3, 1.10, 54
+    assert(f.update() and f.drawn and f.frame_writes==writes+1 and f.frame==48)
+    f.pose.motion.frame, f.pose.observer_sequence, f.clock, f.frame = 26, 4, 1.28, 56
+    assert(f.update() and f.drawn and f.frame_writes==writes+2 and f.frame==52,
+        'the same outgoing node can remain dominant beyond the estimated blend window')
+
+    f.highest_bank_type, f.layer_end_frame = default_candidate and 6 or 4, default_candidate and 200 or 100
+    f.clock, f.frame = 1.30, 87
+    f.pose.observer_sequence = 5
+    local aligned_frame = default_candidate and 104 or 52
+    assert(f.update() and f.drawn and f.frame_writes==writes+3 and f.frame==aligned_frame,
+        'without a reliable distinction the transition must retain existing frame alignment')
+end
+
+for _, spec in ipairs({{stock_idle,1100,275,2560,640}, {stock_idle,1100,1100,2560,0},
+                      {'native_interaction_once',50,50,200,200}, {'native_interaction_once',50,20,0/0,0},
+                      {'native_interaction_once',50,20,200,80,-1},
+                      {'native_interaction_once',50,20,200,80,5,'native_interaction_once'}}) do
+    local name, source_duration, source_frame, native_duration, expected, receiver_type, outgoing_name = table.unpack(spec)
+    receiver_type = receiver_type or 5
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[4]=outgoing_name or 'old_walk_loop', [5]='wrong_typed_clip', [-1]='wrong_default_clip'}
+    f.variant_names[receiver_type] = name==stock_idle and exact or name
+    f.variant_end_frames = {[4]=100, [receiver_type]=native_duration}
+    f.allow_positioned_transition = true
+    f.pose.motion.bank_type, f.pose.motion.name = 4, f.variant_names[4]
+    f.update(); f.update(); assert(f.update() and f.drawn)
+
+    f.pose.motion.bank_type, f.pose.motion.name = 5, name
+    f.pose.motion.frame, f.pose.motion.end_frame = source_frame, source_duration
+    f.pose.observer_sequence, f.clock = 2, 1.05
+    assert(f.update() and f.drawn and f.bank_type==receiver_type and f.start_frame==expected,
+        ('incorrect native blend entry for %s at %s/%s with receiver duration %s'):format(
+            name, source_frame, source_duration, native_duration))
+    if native_duration~=native_duration then
+        f.clock, f.frame = 1.10, 0
+        assert(f.update() and f.frame==40, 'unusable duration metadata must keep legacy alignment available')
+    end
+end
+
+do
+    local f=fixture(0)
+    f.active_bank_types = {4, 5}
+    f.variant_names = {[4]=exact, [5]='native_interaction_once'}
+    f.variant_end_frames = {[5]=200}
+    f.allow_positioned_transition = true
+    f.pose.motion.bank_type, f.pose.observer_run_id = 4, 'first-run'
+    f.update(); f.update(); assert(f.update() and f.drawn)
+    f.pose.motion.bank_type, f.pose.motion.name, f.pose.motion.frame = 5, 'native_interaction_once', 20
+    f.pose.observer_sequence, f.clock = 2, 1.05
+    assert(f.update() and f.start_frame==80)
+    f.pose.motion.frame, f.pose.observer_sequence, f.pose.observer_run_id = 4, 1, 'replacement-run'
+    f.clock, f.frame, f.layer_end_frame = 1.10, 84, 200
+    assert(f.update() and f.frame==16, 'a replacement observer run must not reuse a previous seed')
 end
 
 do

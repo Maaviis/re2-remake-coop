@@ -122,7 +122,7 @@ local function set_playback_speed(state, speed)
     end
 end
 
-local function align(state, selected, smooth)
+local function align(state, selected, smooth, preserve_frame)
     local layer = state.layer
     local end_frame, frame = layer:call("get_EndFrame"), layer:call("get_Frame")
     if not finite(end_frame) or end_frame <= 0 or not finite(frame) then return false end
@@ -140,7 +140,7 @@ local function align(state, selected, smooth)
         return true, math.max(0, math.min(end_frame, frame))
     end
     set_playback_speed(state, 1)
-    if math.abs(frame - target) > 3 then
+    if not preserve_frame and math.abs(frame - target) > 3 then
         layer:call("set_Frame(System.Single)", target)
         local readback = layer:call("get_Frame")
         if not finite(readback) or math.abs(readback - target) > 2 then return false end
@@ -260,32 +260,35 @@ end
 local function verified_bank_types(state, selected)
     state.motion_lookup = state.motion_lookup or motion_identity.new_lookup()
     local motion = state.motion
-    local function resolve_name(kind)
-        return motion_identity.read_name(state.motion_lookup, motion, selected.bank, selected.id, kind)
+    local function resolve_clip(kind)
+        return motion_identity.read_clip(state.motion_lookup, motion, selected.bank, selected.id, kind)
     end
 
     -- Query the native metadata before changing a live layer. The same IDs can
     -- resolve to a different clip in a bank with another type.
     local source_type = signed_bank_type(selected.bank_type)
-    local source_name = resolve_name(source_type)
+    local source_name, source_end = resolve_clip(source_type)
     local verified, compatible, compatible_name = {}, {}, nil
+    local verified_end, compatible_end
     if source_name == selected.name then
-        verified[1] = source_type
+        verified[1], verified_end = source_type, source_end
     elseif compatible_idle_name(selected, source_name) then
-        compatible[1], compatible_name = source_type, source_name
+        compatible[1], compatible_name, compatible_end = source_type, source_name, source_end
     end
     for _, kind in ipairs(clip_bank_types(motion, selected)) do
         if kind ~= source_type then
-            local name = resolve_name(kind)
+            local name, end_frame = resolve_clip(kind)
             if name == selected.name then
+                if #verified == 0 then verified_end = end_frame end
                 verified[#verified+1] = kind
             elseif compatible_idle_name(selected, name) then
+                if #compatible == 0 then compatible_end = end_frame end
                 compatible[#compatible+1], compatible_name = kind, name
             end
         end
     end
-    if #verified > 0 then return verified, selected.name end
-    return compatible, compatible_name
+    if #verified > 0 then return verified, selected.name, verified_end end
+    return compatible, compatible_name, compatible_end
 end
 
 function M.new(preview, clock)
@@ -426,7 +429,7 @@ function M.new(preview, clock)
         layer:call("set_BlendRate", 1.0)
         layer:call("set_Speed", 1.0)
         layer:call("setup()")
-        state.layer, state.selected, state.aligned, state.missing = layer, nil, nil, nil
+        state.layer, state.selected, state.aligned, state.missing, state.phase_seed = layer, nil, nil, nil, nil
         state.verified, state.rejected, state.rejected_run, state.rollback_until = nil, nil, nil, nil
         state.has_verified_animation = false
         state.speed = 1
@@ -444,12 +447,27 @@ function M.new(preview, clock)
         end
     end
 
-    local function next_variant()
+    local function next_variant(start_frame)
         local index = state.variant + 1
         local bank_type = state.variants[index]
         if bank_type == nil then return false end
         state.variant, state.clip_checks = index, 0
-        play_variant(state.selected, bank_type, 0.0, index == 1 and state.blend_until)
+        local blend = index == 1 and state.blend_until
+        if blend and start_frame then
+            -- The outgoing node must be distinguishable from the seeded candidate at readback.
+            local ok, ambiguous = pcall(function()
+                local outgoing = state.layer:call("get_HighestWeightMotionNode")
+                if not outgoing then return true end
+                if not matches_node(outgoing, state.selected, -1, state.native_clip_name) then return false end
+                if bank_type == -1 then return true end
+                local outgoing_kind = motion_identity.read_bank_type(outgoing)
+                return outgoing_kind == nil or outgoing_kind == (bank_type & 0xffffffff)
+            end)
+            if not ok or ambiguous then start_frame = nil end
+        end
+        state.phase_seed = nil
+        play_variant(state.selected, bank_type, blend and start_frame or 0.0, blend)
+        if blend and start_frame then state.phase_seed = {run=state.input_run, deadline=blend} end
         return true
     end
 
@@ -459,7 +477,7 @@ function M.new(preview, clock)
         state.rejected_run = state.input_run
         state.native_clip_name = verified.name
         state.variants, state.variant, state.clip_checks = {verified.kind}, 1, 0
-        state.aligned, state.blended_entry, state.blend_until = nil, nil, nil
+        state.aligned, state.blended_entry, state.blend_until, state.phase_seed = nil, nil, nil, nil
         local ok = pcall(play_variant, verified.clip, verified.kind, verified.frame,
             state.showing and crossfade and smooth_curve)
         state.rollback_until = ok and at + clip_blend_window or at
@@ -483,9 +501,9 @@ function M.new(preview, clock)
     local function select_clip(selected, at)
         local missing = state.missing
         if same_clip(missing, selected) and at < missing.retry_at then return false, missing.reason end
-        local checked, variants, native_name = true, nil, nil
+        local checked, variants, native_name, native_end = true, nil, nil, nil
         if selected.bank_type ~= nil then
-            checked, variants, native_name = pcall(verified_bank_types, state, selected)
+            checked, variants, native_name, native_end = pcall(verified_bank_types, state, selected)
         else
             variants = clip_bank_types(state.motion, selected)
         end
@@ -504,8 +522,14 @@ function M.new(preview, clock)
         state.variants, state.blend_until, state.missing = variants, nil, nil
         state.native_clip_name = native_name
         set_playback_speed(state, 1)
+        local start_frame
         if state.selected and state.showing and crossfade and smooth_curve then
             state.blend_until = at + clip_blend_window
+            if finite(native_end) and native_end > 0 then
+                local phase = selected.frame / selected.end_frame
+                if native_name:lower():match('_loop$') then phase = phase % 1 end
+                start_frame = phase * native_end
+            end
         end
         -- A visible native crossfade already advances the incoming clip. Seeking
         -- after it becomes dominant would replace the blended pose with a jump.
@@ -513,7 +537,7 @@ function M.new(preview, clock)
         state.selected = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,
             continuous_loop=continuous_loop(selected.name)}
         state.aligned, state.variant = nil, 0
-        next_variant()
+        next_variant(start_frame)
         return true
     end
 
@@ -574,6 +598,9 @@ function M.new(preview, clock)
         if state and state.input_run == pose.observer_run_id and state.input_sequence
             and pose.observer_sequence < state.input_sequence then
             return state.showing, 'stale_pose'
+        end
+        if state and state.phase_seed and state.phase_seed.run ~= pose.observer_run_id then
+            state.phase_seed = nil
         end
         local selected = pose.motion
         local scenario = pose.campaign_area and pose.campaign_area.scenario
@@ -685,11 +712,15 @@ function M.new(preview, clock)
             local smooth = state.selected.continuous_loop
                 and (state.aligned or (state.blended_entry and state.variant == 1 and state.showing))
                 and state.aligned_run == pose.observer_run_id
+            -- Keep the seeded native progression through the blend and its first confirmed readback.
+            local seed = state.phase_seed
+            local preserve_frame = seed and (state.blended_entry or at < seed.deadline)
             local aligned
-            aligned, verified_frame = align(state, selected, smooth)
+            aligned, verified_frame = align(state, selected, smooth, preserve_frame)
             if not aligned then
                 return retain_pose(pose, at, 'frame_readback_failed')
             end
+            if not preserve_frame then state.phase_seed = nil end
             state.aligned, state.aligned_run = pose.observer_sequence, pose.observer_run_id
             state.blended_entry = nil
         end
