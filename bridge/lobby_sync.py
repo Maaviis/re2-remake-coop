@@ -581,6 +581,7 @@ class LobbyFiles:
         self.error = None
         self.last_status = None
         self.next_write = 0.0
+        self._status_write_failed = False
 
     def __enter__(self):
         return self
@@ -606,7 +607,9 @@ class LobbyFiles:
                 campaign_start_supported=False, campaign_start_ready=False, campaign_setup=None,
                 campaign_setup_status=None, campaign_setup_error=None, campaign_peer_supported=None, new_game_supported=False,
                 direct_campaign_available=False, direct_campaign_prepared=False, bridge_stopped=False,
-                guest_preparation=None, checkpoint_status=None, local_saves=False):
+                guest_preparation=None, checkpoint_status=None, local_saves=False, defer_snapshot_errors=False):
+        # Only ordinary UI refreshes may defer an unchanged native binding's
+        # sharing failure. Bootstrap, epoch barriers and permit revocation stay strict.
         value = {"schema": 1, "role": role.decode("ascii"), "connected": connected,
                  "lobby": message, "error": self.error, "catalog": catalog}
         if self.source_commit:
@@ -651,7 +654,59 @@ class LobbyFiles:
         if new_game_supported:
             value["new_game_supported"] = True
         if value != self.last_status or time.monotonic() >= self.next_write:
-            write_json(self.status_path, {**value, "written_at": int(time.time())})
+            try:
+                write_json(self.status_path, {**value, "written_at": int(time.time())})
+            except PermissionError as exc:
+                previous = self.last_status
+                winerror = getattr(exc, 'winerror', None)
+                known_access = winerror in (5, 32, 33)
+                # Bootstrap, native binding changes and every persisted start
+                # permit remain strict publication/revocation boundaries.
+                same_binding = previous is not None and all(
+                    previous.get(key) == value.get(key) for key in ('role', 'game_pid', 'steam_lobby', 'steam_membership'))
+                old_lobby = (previous or {}).get('lobby') or {}
+                new_lobby = value.get('lobby') or {}
+                same_session = old_lobby.get('session_id') == new_lobby.get('session_id')
+                same_members = all((old_lobby.get('data') or {}).get(key) == (new_lobby.get('data') or {}).get(key)
+                                   for key in ('host_id', 'guest_id'))
+                old_data, new_data = old_lobby.get('data') or {}, new_lobby.get('data') or {}
+                membership = value.get('steam_membership')
+                confirmed = (type(value.get('game_pid')) is int and value['game_pid'] > 0
+                    and value['role'] in ('H', 'G')
+                    and value.get('steam_lobby') == ('owned' if value['role'] == 'H' else 'joined')
+                    and isinstance(membership, dict) and isinstance(membership.get('session_id'), str)
+                    and TOKEN.fullmatch(membership['session_id'])
+                    and type(membership.get('revision')) is int and membership['revision'] > 0
+                    and isinstance(new_lobby.get('session_id'), str) and TOKEN.fullmatch(new_lobby['session_id'])
+                    and old_data.get('connected') is True and new_data.get('connected') is True
+                    and all(isinstance(new_data.get(key), str) and new_data[key] for key in ('host_id', 'guest_id'))
+                    and new_data['host_id'] != new_data['guest_id'])
+                old_check = old_data.get('load_check') or {}
+                # An already armed native load may still consume the matching
+                # starting check after the explicit permit itself was revoked.
+                admitted = old_check.get('phase') == 'starting' or (
+                    old_check.get('phase') == 'failed' and old_check.get('reason') == 'start_window_expired')
+                check = (new_lobby.get('data') or {}).get('load_check') or {}
+                if (not defer_snapshot_errors or not known_access or not confirmed or not same_binding or not same_session or not same_members
+                        or 'prepared_start' in previous or bridge_stopped
+                        or previous.get('connected') is not True or connected is not True
+                        or (admitted and old_data != new_data)
+                        or (prepared_start is not None and check.get('checkpoint_version') == 1)):
+                    raise
+                # The failed snapshot is not published: keep the old state and
+                # deadline so the next regular tick retries its current state.
+                if not self._status_write_failed:
+                    self._status_write_failed = True
+                    if self.on_error:
+                        sanitized = PermissionError(exc.errno or 13, 'lobby status publication deferred')
+                        if winerror is not None:
+                            sanitized.winerror = winerror
+                        try:
+                            self.on_error(sanitized)
+                        except Exception:
+                            pass  # Optional diagnostics cannot disconnect gameplay.
+                return
+            self._status_write_failed = False
             self.last_status = deepcopy(value)
             self.next_write = time.monotonic() + 1
 

@@ -1,6 +1,7 @@
 from queue import Queue
 from threading import Event, Thread
 import json
+import os
 import time
 import unittest
 from pathlib import Path
@@ -73,6 +74,41 @@ class LocalSaveStartTests(unittest.TestCase):
 
     def test_connected_bridges_stage_new_game_without_a_save_profile(self):
         self._connected_local_campaign(host_skip=False)
+
+    @unittest.skipUnless(os.name == "nt", "requires a Windows handle without delete sharing")
+    def test_first_host_start_survives_a_locked_lobby_status_file(self):
+        blocked, published, losses = [], [], []
+
+        def publish(path, value):
+            if path.name != "re2_coop_lobby.json":
+                return write_json(path, value)
+            if value.get("last_link_loss"):
+                losses.append(value["last_link_loss"])
+            if path.parent.name != "H" or not value.get("prepared_start"):
+                return write_json(path, value)
+            grant = (value["lobby"]["data"]["load_check"]["attempt_id"], value["prepared_start"]["id"])
+            if not blocked:
+                # Opening the live destination this way denies Windows delete sharing.
+                # Keep it open through the bridge's real atomic replace attempts.
+                with path.open("rb") as reader:
+                    self.assertNotIn("prepared_start", json.load(reader))
+                    try:
+                        write_json(path, value)
+                    except PermissionError as exc:
+                        self.assertIn(exc.winerror, (5, 32, 33))
+                        blocked.append(grant)
+                        raise
+                    self.fail("the held destination allowed the first start publication")
+            write_json(path, value)
+            if not published:
+                published.append(grant)
+
+        with patch("lobby_sync.write_json", new=publish):
+            self._connected_local_campaign(host_skip=False)
+
+        self.assertEqual(len(blocked), 1)
+        self.assertEqual(published, blocked, "the same start grant must be published after unlocking")
+        self.assertEqual(losses, [], "the status file collision must not disconnect either peer")
 
     def test_opt_in_transfers_both_host_ends_during_local_native_intro(self):
         self._connected_local_campaign(host_skip=True)

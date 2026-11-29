@@ -1458,7 +1458,7 @@ def run_bridge(data, transport, role, host_id, guest_id, *, stop=None, lobby_con
                                                            and stage_campaign is None and not revocations),
                             direct_campaign_prepared=bool(prepared_revision and supports_new_game),
                             guest_preparation=guest_preparation, local_saves=local_saves,
-                            campaign_setup_error=setup_error)
+                            campaign_setup_error=setup_error, defer_snapshot_errors=not refresh_native)
         check = lobby_message["data"].get("load_check") if lobby_message is not None else None
         if scenes is not None:
             selection = lobby_message["data"] if lobby_message else {}
