@@ -64,6 +64,22 @@ class EnemyLiveTests(unittest.TestCase):
         self.assertEqual(self.feed.latest['death_observations'], observed['death_observations'])
         self.assertEqual(self.sample(13, present=False, at=105)['death_observations'], {})
 
+    def test_unchanged_fresh_evidence_refreshes_cache_without_publishing(self):
+        first = self.feed.poll(now=100)
+        for sequence in range(10, 21):
+            with self.subTest(sequence=sequence):
+                at = 100 + sequence - 9
+                self.assertIsNone(self.sample(sequence, at=at))
+                self.assertEqual(self.feed.latest['observer_sequence'], sequence)
+                self.assertEqual(self.feed.latest['observed_at'], at)
+                self.assertTrue(self.feed.latest['continuous'])
+                self.assertEqual(self.feed.latest['enemies'], first['enemies'])
+        self.assertEqual(first['observed_at'], 100, 'previously published views must not mutate')
+        self.assertEqual(first['observer_sequence'], 9)
+        self.assertIsNone(self.feed.poll(now=111))
+        self.assertEqual(self.feed.latest['observed_at'], 111)
+        self.assertFalse(self.feed.poll(now=115)['available'], 'cache must not renew expired native evidence')
+
     def test_live_reappearance_and_guard_loss_clear_death_observation(self):
         fixture = self.fixture
         self.feed = EnemyLiveFeed(fixture.data, fixture.request, fixture.reference, death_evidence=True)

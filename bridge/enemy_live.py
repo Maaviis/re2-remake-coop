@@ -208,6 +208,10 @@ class EnemyLiveFeed:
                       and sequence == self.observer_sequence + 1)
         self.observer_sequence = sequence
         if continuous and all(self.latest[key] == value for key, value in view.items()):
+            # Renew only from newly verified native evidence. Keep the no-change
+            # return contract and previously published dictionary snapshots.
+            self.latest = {**self.latest, 'continuous': True, 'observer_sequence': sequence,
+                           'observed_at': evidence['observed_at']}
             return None
         self.latest = {'schema': 1, 'scope': SCOPE, 'available': True, 'reason': 'ok',
                        'continuous': continuous, 'observer_sequence': sequence,
