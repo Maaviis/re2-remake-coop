@@ -1,0 +1,71 @@
+{
+  "repository": "Maaviis/re2-remake-coop",
+  "commit": "014d65556f273e4eb8c4250e2a86196ac36a5dc5",
+  "files": [
+    {
+      "file": "storage_reads.h",
+      "blob": "8b2557732dbfea34eb7fa35f3faaa3314b563378"
+    },
+    {
+      "file": "storage_reads.cpp",
+      "blob": "a9954c0e898485bd79e7e6bc8b3de44488b00961"
+    },
+    {
+      "file": "storage_metadata.h",
+      "blob": "0ebbeb1405595a3a4fcc303fc6bd4cfe7506a616"
+    },
+    {
+      "file": "storage_metadata.cpp",
+      "blob": "a0f90f59f143d1eda391ad093b75c9eb7380e51d"
+    },
+    {
+      "file": "read_trace.h",
+      "blob": "37157582cd84b918c214423a05f679fe69c60eee"
+    },
+    {
+      "file": "read_trace.cpp",
+      "blob": "7072784a910fe083e64c37820aa4ae3f35aaedaa"
+    },
+    {
+      "file": "buffer_digest.h",
+      "blob": "059ecbc4227d9320f01043d68d422cd6f37475d9"
+    },
+    {
+      "file": "buffer_digest.cpp",
+      "blob": "2080aca34d74188a1453a773571231856e3989cf"
+    },
+    {
+      "file": "storage_guard.h",
+      "blob": "3480c5a6ef07a9eb32e2e3a1def8495470db6790"
+    },
+    {
+      "file": "test_storage_reads.cpp",
+      "original_blob": "e50601611a2148b34930b862d594784db69628a1",
+      "adapted": true,
+      "actual_blob": "76d461f678db9b764998cda547efbd7f7948f050",
+      "changes": "Remove StorageGuard instantiation/attachment; assert original writer forwarding, counters, and unchanged writer slots while retaining ABI, concurrency and restoration checks."
+    },
+    {
+      "file": "test_storage_metadata.cpp",
+      "original_blob": "bbf59072f01971ee92ba1d1b0ba0a79a61b6d742",
+      "adapted": true,
+      "actual_blob": "dde1b5e406e645841d81e205a6e9f31e633ea411",
+      "changes": "Remove StorageGuard instantiation/attachment; assert original writer forwarding, counters, and unchanged writer slots while retaining ABI, concurrency and restoration checks."
+    },
+    {
+      "file": "test_read_trace.cpp",
+      "blob": "3a3ba77ab431d3de133f2266dc1833dab5d924d2"
+    },
+    {
+      "file": "test_buffer_digest.cpp",
+      "blob": "45b9a67b2138a97b336a5d2030759d9f0e2dd470"
+    }
+  ],
+  "sdk": {
+    "repository": "praydog/REFramework",
+    "commit": "d1461375aee4ec3f313170f8eaad12064eb542d9",
+    "path": "include/reframework/API.h",
+    "blob": "f2108f11b163d35af5fd479eeb3c6e9a15aec789",
+    "local_match": "Exact after CRLF-to-LF normalization; local SHA256 f63a424ee8ae162d1086b3baab5fa5a78a8a9aa25f0c82644e5775e523100394"
+  }
+}
