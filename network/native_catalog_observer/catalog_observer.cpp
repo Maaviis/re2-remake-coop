@@ -282,7 +282,18 @@ bool publish() noexcept {
   }
   f<<"]}}";f.flush();if(!f)return false;
  }
- if(!MoveFileExW(temp.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING))return false;
+ // Ordinary Windows JSON readers can briefly deny replacement, including on
+ // systems where FILE_SHARE_DELETE still does not permit classic replacement.
+ // Retry only expected contention errors; persistent failure still retires
+ // the observer and must never advance the published sample.
+ const auto replace_started=GetTickCount64();
+ for(unsigned attempt=0;;++attempt) {
+  if(MoveFileExW(temp.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING))break;
+  const auto error=GetLastError();
+  if(attempt>=19||GetTickCount64()-replace_started>=100
+     ||(error!=ERROR_ACCESS_DENIED&&error!=ERROR_SHARING_VIOLATION&&error!=ERROR_LOCK_VIOLATION))return false;
+  Sleep(5);
+ }
  ++sample;return true;
  } catch(...) {return false;}
 }

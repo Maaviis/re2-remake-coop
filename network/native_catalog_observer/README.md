@@ -79,7 +79,13 @@ The five tests cover read/metadata ABI and original results/outputs/error states
 size bounds, conservative read correlation, bounded concurrent ledgers,
 owned-entry detach, unchanged original writers, buffer helper vectors, receipt
 field selection/freshness/PID, serialization privacy, throttling and publication
-failure retirement/recovery. The ownership-policy fixture uses explicit marker
+failure retirement/recovery. Atomic replacement tolerates a brief external
+reader through at most 20 attempts, 5 ms requested waits and a 100 ms elapsed
+cutoff, only for Windows errors 5/32/33. This can briefly stall the diagnostic
+update callback under contention. Persistent failure still retires observation
+without advancing sample freshness. A real Windows file-reader fixture failed
+before this correction and passes with it; the permanent lock fixture remains.
+The ownership-policy fixture uses explicit marker
 predicates; it does not load or impersonate the actual guard and does not prove
 live guard/observer coexistence. Digest tests test the reused optional helper,
 not enabled runtime behavior. No test starts the actual game.

@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <thread>
 void check(bool value,const char* reason) {if(!value){std::cerr<<reason<<'\n';std::exit(1);}}
 int main(int argc,char** argv) {
  check(argc==2,"fixture output directory missing");
@@ -64,9 +65,17 @@ int main(int argc,char** argv) {
  table[0]=foreign_marker;
  check(!writer_gate_intact(table.data(),guard_owner),"changed writer owner accepted");table=guarded;
  check(table==guarded,"writer ownership fixture mutation escaped reset");
+ const auto file=directory/L"re2_coop_catalog_reads.json";
+ // An external receipt reader can briefly deny Windows replacement. Keep the
+ // old complete snapshot and publish once after that bounded reader closes.
+ const auto transient=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ check(transient!=INVALID_HANDLE_VALUE,"transient receipt reader failed");
+ const auto before_transient=sample;
+ std::thread reader([transient]{Sleep(8);CloseHandle(transient);});
+ const bool published_after_reader=publish();reader.join();
+ check(published_after_reader&&sample==before_transient+1,"brief receipt reader retired publication");
  // A failed atomic replace must never advance receipt freshness.
  const auto before=sample;
- const auto file=directory/L"re2_coop_catalog_reads.json";
  const auto locked=CreateFileW(file.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
  check(locked!=INVALID_HANDLE_VALUE,"publication failure fixture lock failed");
  check(!publish()&&sample==before,"failed publication advanced sample");
