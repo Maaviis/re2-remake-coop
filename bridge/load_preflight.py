@@ -9,7 +9,7 @@ import time
 
 from load_witness import _read_json
 from save_catalog import IDENTITY_FIELDS, SaveCatalog, validate_reference
-from save_protection import read_save_protection
+from save_protection import read_save_protection, validate_local_binding, verify_local_session
 from sync_model import state_digest
 
 
@@ -114,7 +114,7 @@ def validate_ack(value):
         raise ValueError("invalid staged load acknowledgment")
 
 
-def read_staged_load(data, message, role, game_pid, membership):
+def read_staged_load(data, message, role, game_pid, membership, *, local_binding=None):
     """Read a native acknowledgment of the current, still-pending local command."""
     check = message["data"].get("load_check")
     if (not check or check.get("admission") != 1 or check["phase"] not in ("prepared", "starting")
@@ -135,6 +135,8 @@ def read_staged_load(data, message, role, game_pid, membership):
         new_game = lobby.get('new_game')
         checkpoint = lobby['settings'].get('coop_checkpoint')
         staged = {'id': expected, 'requested_at': policy.get('at')}
+        if local_binding is not None and (new_game is None or checkpoint is not None):
+            return None
         if checkpoint is not None:
             validate_checkpoint(checkpoint, metadata=True)
             compact = {key: checkpoint[key] for key in ('namespace', 'digest')}
@@ -183,12 +185,37 @@ def read_staged_load(data, message, role, game_pid, membership):
                 or type(guard.get("denied_loads")) is not int or guard["denied_loads"] != 0
                 or guard.get("writes") not in (None, {}) or guard.get("protection_active") is not True):
             return None
-        protection = read_save_protection(data, now=now)
+        if local_binding is not None:
+            verify_local_session(data, local_binding, scope)
+            protection = local_binding
+        else:
+            protection = read_save_protection(data, now=now)
         if protection["game_pid"] == game_pid and guard.get("protection") == policy.get("protection") == protection:
             return expected
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
+
+
+class LocalNewGameSource:
+    supplied_directory = None
+
+    def __init__(self, data, binding):
+        validate_local_binding(binding)
+        self.campaign_binding = dict(binding)
+        self.catalog = SaveCatalog(Path(data) / "re2_coop_save_catalog.json", new_game_only=True)
+
+    def resolve_new_game(self, selection):
+        from lobby_sync import validate_new_game
+
+        validate_new_game(selection)
+        return state_digest({'new_game': selection})
+
+    def fingerprint(self, reference):
+        raise ValueError('local campaign supports only a new game')
+
+    def resolve_checkpoint(self, selection):
+        raise ValueError('local campaign supports only a new game')
 
 
 class NativeSaveSource:

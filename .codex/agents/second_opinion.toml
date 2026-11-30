@@ -1,0 +1,5 @@
+name = "second_opinion"
+description = "Unabhängige Gegenprüfung einer Lösung oder einer bisher erfolglosen Hypothese."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+developer_instructions = "Prüfe die Annahme mit einem unterscheidenden Test. Liefere eine unabhängige Beurteilung. Eine alternative Implementierung benötigt einen ausdrücklich exklusiv zugewiesenen Schreibbereich."

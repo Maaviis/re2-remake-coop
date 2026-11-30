@@ -383,6 +383,11 @@ json.load_file=function(path)
     if path=="re2_coop_lobby.json" then return current end
     if path=="re2_coop_host_archive.json" then return archive end
 end
+current.local_saves = true
+now = now + 1; current.written_at = now
+draw("Spiel laden"); draw(nil)
+assert(button_labels["Spiel starten"] and not command, "local mode cannot open an old archive")
+current.local_saves = nil
 now=now+1; current.written_at=now
 draw("Spiel laden"); draw(nil)
 local label="Leon A · Standard · 2026-11-26 08:20:00##"..digest
@@ -455,7 +460,7 @@ assert(command and command.action == "ready-campaign" and command.revision == 8,
     "new-game consent needs no local slot")
 now = now + 3; current.written_at = now; current.new_game_supported = false
 draw("Für Kampagnenstart bereit"); assert(not command, "an incompatible peer cannot consent")
-assert(texts["Der Gast richtet seinen Koop-Ordner automatisch ein. Bei Stillstand auf beiden PCs das gleiche ZIP prüfen."],
+assert(texts["Warte auf den Gast im Titelmenü. Beide Spieler brauchen dasselbe ZIP."],
     "the guest sees why consent is unavailable")
 current.role, current.steam_lobby = "H", "owned"
 current.lobby.data.ready = {h=true, g=true}; current.campaign_start_ready = true

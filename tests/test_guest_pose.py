@@ -19,6 +19,25 @@ POSE = {"position": [1, 2, 3], "rotation": [0, 0.6, 0, 0.8]}
 
 
 class GuestPoseTests(unittest.TestCase):
+    def test_canonical_motion_list_survives_pose_export_but_invalid_list_is_removed(self):
+        motion = {"bank": 1000, "id": 230, "name": "jog", "frame": 30, "end_frame": 80,
+                  "bank_type": 4, "list": "sectionroot/animation/player/pl10/motion/test_guest_run.motlist"}
+        host = Host()
+        host.emit("player", "leon", {**POSE, "motion": motion})
+        replica = Replica()
+        replica.restore(host.snapshot())
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "pose.json"
+            with PoseFile(path, "leon") as output:
+                output.update(replica)
+                self.assertIn("motion", read_pose(path)["pose"])
+                self.assertEqual(read_pose(path)["pose"]["motion"], motion)
+                for invalid in ({**motion, "list": "../jog.motlist"},
+                                {key: value for key, value in motion.items() if key != "bank_type"}):
+                    replica.apply(host.emit("player", "leon", {**POSE, "motion": invalid}))
+                    output.update(replica)
+                    self.assertNotIn("motion", read_pose(path)["pose"])
+
     def test_verified_motion_is_exported_with_remote_pose(self):
         motion = {"bank": 1, "id": 160, "name": "pl00_0160_OFF_Gazing_Idle_F_Loop",
                   "frame": 10.5, "end_frame": 1100.0}

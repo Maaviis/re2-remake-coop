@@ -43,7 +43,7 @@ class GuestEquipmentLink:
     def _sample(self, transport, handshake, binding, directory, wall):
         sample = fresh_json(self.data / 're2_coop_equipment_local.json', wall)
         if (sample.get('pid') != self.pid or sample.get('role') != self.role
-                or sample.get('session') != handshake[0] or sample.get('namespace') != binding['campaign_namespace']
+                or sample.get('session') != handshake[0] or sample.get('namespace') != binding.get('campaign_namespace', binding.get('run_id'))
                 or type(sample.get('revision')) is not int or not 1 <= sample['revision'] <= 0xffffffff
                 or not isinstance(sample.get('snapshot_epoch'), str)
                 or not re.fullmatch(r'[0-9a-f]{16}', sample['snapshot_epoch'])
@@ -77,7 +77,8 @@ class GuestEquipmentLink:
                         or not all(receipt.get(k) is True for k in ('checkpoint_match', 'native_pause_match', 'resume_authorized'))
                         or not isinstance(receipt.get('archive_namespace'), str) or not TOKEN.fullmatch(receipt['archive_namespace'])):
                     return None
-                store = GuestEquipmentStore(directory, receipt['archive_namespace'])
+                local_data = self.data if binding.get('local_role') == 'H' else None
+                store = GuestEquipmentStore(directory, receipt['archive_namespace'], local_data=local_data)
                 lease, saved, self.profile, self.writer = store.join_with_history(account, {'equipment': sample['equipment']})
                 if not valid_equipment(saved.get('equipment')):
                     raise ValueError('Das gespeicherte Gastinventar ist ungültig.')

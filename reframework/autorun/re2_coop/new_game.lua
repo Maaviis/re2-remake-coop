@@ -4,6 +4,7 @@ local root = 'app.ropeway.'
 local flow_name, title_name = root..'gamemastering.MainFlowManager', root..'gamemastering.TitleFlow'
 local gui_name, manager_name = root..'gui.GUIMaster', root..'gamemastering.SaveDataManager'
 local scenarios, difficulties = {LEON_A=0, CLAIRE_A=1}, {EASY=0, NORMAL=1, HARD=2}
+local guest_character = {LEON_A={survivor=1,player=1000}, CLAIRE_A={survivor=0,player=0}}
 
 function M.selection(value)
     if type(value) ~= 'table' or scenarios[value.scenario] == nil or difficulties[value.difficulty] == nil then return false end
@@ -58,12 +59,30 @@ function M.new(guard, loader)
     end
     local active, title_address, title_state, binding, world_player
     local close_requested, recovery
+    local guest_api, guest, original_survivor
     local self = {}
+    local function prepare_guest_api()
+        if guest_api then return end
+        local survivor = root..'SurvivorDefine.SurvivorType'
+        local player = root..'PlayerDefine.PlayerType'
+        local condition = root..'survivor.player.PlayerCondition'
+        enum(survivor, {PL0000=0,PL1000=1})
+        enum(player, {PL0000=0,PL1000=1000})
+        guest_api = {
+            set_survivor=method(flow_name,'set_LoadSurvivorType','System.Void',survivor),
+            get_survivor=method(flow_name,'get_LoadSurvivorType',survivor),
+            player_type=method(root..'PlayerManager','get_CurrentPlayerType',player),
+            condition=method(root..'PlayerManager','get_CurrentPlayerCondition',condition),
+            own_type=method(condition,'get_OwnType',player),
+            controller=method(condition,'get_Controller',root..'survivor.player.PlayerController'),
+        }
+    end
     local function guard_idle()
         return guard.active == true and guard.hook_count == 26
             and guard.policy == nil and guard.allowed_load_calls == 0 and guard.denied_loads == 0
     end
     local function protected(receipt)
+        if receipt and receipt.local_role then return guard_idle() and guard:local_ready(receipt) end
         return guard_idle() and guard.protection:matches(receipt)
             and (not guard.campaign_mode and not receipt.campaign_namespace or guard:campaign_ready(receipt))
     end
@@ -87,6 +106,7 @@ function M.new(guard, loader)
     end
     local function ready(selection, receipt)
         if active or not M.selection(selection) or not protected(receipt) or next(guard.writes) then return false end
+        if receipt.local_role == 'G' then prepare_guest_api() end
         local flow, gui, manager, players = native()
         return at_title(flow,manager,players) and flow:call('get_Title') ~= nil and no_other_menu(gui)
             and menu_open(gui)
@@ -96,12 +116,20 @@ function M.new(guard, loader)
         if ok and result then return true end
         return false, 'new_game_title_not_ready'
     end
+    local function owns_title(flow)
+        local title = flow:call('get_Title')
+        return title and title:get_address() == title_address and title_state ~= 29 and get_title_state:call(title) == title_state
+    end
     local function restore_title()
         local flow, gui, manager, players = native()
-        local title = flow:call('get_Title')
-        if not title or title:get_address() ~= title_address or not at_title(flow,manager,players)
-            or not no_other_menu(gui) or get_title_state:call(title) ~= title_state or title_state == 29 then return end
+        if not at_title(flow,manager,players) or not no_other_menu(gui) or not owns_title(flow) then return end
         local was_closed = menu_open(gui) == false
+        if original_survivor ~= nil and get_scenario:call(flow) == scenarios[active.scenario]
+            and guest_api.get_survivor:call(flow) == guest.survivor then
+            -- A native setter can apply its value before raising. Trust its readback.
+            pcall(guest_api.set_survivor.call,guest_api.set_survivor,flow,original_survivor)
+            assert(guest_api.get_survivor:call(flow) == original_survivor)
+        end
         reset_to_title:call(flow)
         recovery = {left_menu=was_closed}
     end
@@ -130,6 +158,7 @@ function M.new(guard, loader)
     function self:reset_failed()
         if not self:recoverable() then return false end
         active, binding, recovery = nil,nil,nil
+        guest, original_survivor = nil,nil
         close_requested = false
         loader.new_game, loader.request_id, loader.started_at = nil,nil,nil
         loader.phase, loader.error = 'idle',''
@@ -138,11 +167,13 @@ function M.new(guard, loader)
     function self:start(selection, id, receipt)
         if not self:ready(selection, receipt) then return false, 'new_game_title_not_ready' end
         active = {scenario=selection.scenario, difficulty=selection.difficulty}
-        binding = {game_pid=receipt.game_pid,run_id=receipt.run_id,campaign_namespace=receipt.campaign_namespace}
+        guest = receipt.local_role == 'G' and guest_character[active.scenario] or nil
+        binding = {game_pid=receipt.game_pid,run_id=receipt.run_id,local_role=receipt.local_role,
+            campaign_namespace=receipt.campaign_namespace}
         loader.new_game, loader.request_id, loader.started_at = active, id, os.time()
         loader.phase, loader.error = 'closing_menu', ''
         local ok = pcall(function()
-            local flow, gui = native()
+            local flow, gui, manager, players = native()
             local title = assert(flow:call('get_Title'))
             title_address, title_state = title:get_address(), get_title_state:call(title)
             assert(math.type(title_state) == 'integer' and title_state ~= 29)
@@ -155,6 +186,18 @@ function M.new(guard, loader)
             if gui:call('isBusyMenuMain') then
                 close_requested = true
                 close_main:call(gui,nil)
+            end
+            if guest then
+                -- setupNewGame chooses the story survivor. The separate load selector
+                -- belongs to this title transaction until FINALIZE hands it to RE2.
+                assert(close_requested and protected(binding) and at_title(flow,manager,players)
+                    and no_other_menu(gui) and owns_title(flow)
+                    and get_scenario:call(flow) == scenarios[active.scenario])
+                original_survivor = guest_api.get_survivor:call(flow)
+                assert(original_survivor == 0 or original_survivor == 1)
+                guest_api.set_survivor:call(flow,guest.survivor)
+                assert(guest_api.get_survivor:call(flow) == guest.survivor and get_scenario:call(flow) == scenarios[active.scenario]
+                    and get_difficulty:call(flow) == difficulties[active.difficulty])
             end
         end)
         if not ok then return fail('new_game_setup_failed') end
@@ -183,6 +226,10 @@ function M.new(guard, loader)
                     or not no_other_menu(gui) then return fail('new_game_title_changed') end
                 if gui:call('isTitleMenuOpened') == false and gui:call('isBusyMenuMain') == false then
                     if not recheck() or not protected(binding) then return fail('new_game_admission_lost') end
+                    if guest and not owns_title(flow) then return fail('new_game_title_changed') end
+                    if guest and (guest_api.get_survivor:call(flow) ~= guest.survivor
+                        or get_scenario:call(flow) ~= scenarios[active.scenario]
+                        or get_difficulty:call(flow) ~= difficulties[active.difficulty]) then return fail('new_game_selection_mismatch') end
                     loader.phase = 'loading'
                     finalize:call(title,29)
                 end
@@ -208,6 +255,18 @@ function M.new(guard, loader)
             or level ~= difficulties[active.difficulty] or math.type(area.map) ~= 'integer'
             or math.type(area.area) ~= 'integer' or area.map < 1 or area.map >= 435
             or area.area < 0 or area.area >= 6 then return nil end
+        if guest then
+            -- The paired world witness is read while the native start hold is active.
+            -- Keep controller queries out of the loading callback.
+            local condition = guest_api.condition:call(players)
+            if not condition or not guest_api.controller:call(condition) then return nil end
+            if guest_api.get_survivor:call(flow) ~= guest.survivor or guest_api.player_type:call(players) ~= guest.player
+                or guest_api.own_type:call(condition) ~= guest.player then
+                -- Reporting and release can read the same native tick. An incomplete
+                -- owner is pending under the existing start deadline, not two failures.
+                return nil
+            end
+        end
         return {request_id=loader.request_id,observed_at=os.time(),scenario=scenario,difficulty=level,map=area.map,area=area.area}
     end
     return self

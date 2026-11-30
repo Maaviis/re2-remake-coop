@@ -57,19 +57,47 @@ function M.new(protection)
         end
     end
 
-    local function idle_title(allow_title_screen)
+    local local_save_state
+    local function idle_title(allow_title_screen, save_state)
         local flow = sdk.get_managed_singleton('app.ropeway.gamemastering.MainFlowManager')
         local gui = sdk.get_managed_singleton('app.ropeway.gui.GUIMaster')
         local manager = sdk.get_managed_singleton(manager_name)
         local players = sdk.get_managed_singleton('app.ropeway.PlayerManager')
         return flow and manager and gui and flow:call('get_IsInTitle') == true and flow:call('get_Title') ~= nil
             and flow:call('get_IsInLoadGameData') == false and manager:call('get_IsBusy') == false
-            and manager:call('get_IsErrorBusy') == false and mount_api.state:call(nil) == 1
+            and manager:call('get_IsErrorBusy') == false and (save_state or mount_api.state):call(nil) == 1
             and (not players or players:call('get_CurrentPlayer') == nil)
             and gui:call('isBusyLoad') == false and gui:call('isBusyMenuStory') == false
             and gui:call('isBusyMenuScenario') == false and gui:call('isBusySelectDifficulty') == false
             and (gui:call('isTitleMenuOpened') == true or gui:call('isBusyMenuMain') == true
                 or allow_title_screen and flow:call('get_IsTitleSceneEnvironmentLoaded') == true)
+    end
+
+    -- The installed role outlives its admission receipt. In particular a guest
+    -- stays write-blocked through a connection loss, even if another lobby forms.
+    function self:local_ready(binding)
+        local held, current = self.local_binding, self.protection.current
+        return self.active and held ~= nil and self.protection:matches(binding)
+            and current.local_role == held.local_role and current.game_pid == held.game_pid
+            and current.run_id == held.run_id and current.session_id == held.session_id
+            and current.revision == held.revision
+    end
+
+    function self:sync_local_policy(can_retire)
+        if not self.local_mode then return false end
+        local current = self.protection.current
+        local retiring = self.local_binding ~= nil
+        if retiring then
+            if self:local_ready(current) or not can_retire then return false end
+            local ok, safe = pcall(function()
+                local_save_state = local_save_state or assert(service_type:get_method('get_SaveState'))
+                return idle_title(false, local_save_state)
+            end)
+            if not ok or not safe then return false end
+            self.local_binding, self.guest_writes_blocked = nil, 0
+        end
+        if current and current.local_role and self.protection:ready() then self.local_binding = current end
+        return retiring
     end
 
     function self:campaign_ready(binding, cached)
@@ -87,7 +115,7 @@ function M.new(protection)
         local current = self.protection.current
         local token = current and current.campaign_namespace
         if token then self.campaign_mode = true end
-        if not self.active or not self.campaign_mode then return end
+        if not self.active or self.local_mode or not self.campaign_mode then return end
         if self:campaign_ready(current) then return token end
         pending_save = nil
         if not can_switch then return end
@@ -192,7 +220,7 @@ function M.new(protection)
 
     function self:allow(ref)
         assert(self.protection:poll(), 'protected_launch_required')
-        assert(not self.campaign_mode and not self.protection.current.campaign_namespace, 'isolated_new_game_required')
+        assert(not self.local_mode and not self.campaign_mode and not self.protection.current.campaign_namespace, 'isolated_new_game_required')
         assert(self.active and valid_reference(ref) and matches_native(ref), 'save_reference_not_available')
         self.policy = {mode = 1, slot_id = ref.slot_id, timestamp = ref.timestamp, scenario = ref.scenario}
         permitted_slot = nil
@@ -350,8 +378,18 @@ function M.new(protection)
         if self.active then return true end
         if activation_started or not self.protection:ready() then return false end
         activation_started = true
+        self.local_mode = self.protection.current.local_role ~= nil
+        if self.local_mode then self.local_binding, self.guest_writes_blocked = self.protection.current, 0 end
         for _, spec in ipairs(prepared) do
             sdk.hook(spec.method, function(args)
+                if self.local_mode then
+                    if spec.kind == 'write' and self.local_binding and self.local_binding.local_role == 'G' then
+                        self.guest_writes_blocked = self.guest_writes_blocked + 1
+                        thread.get_hook_storage().re2_coop_save_blocked = true
+                        return skip
+                    end
+                    return original
+                end
                 local allowed, mode, slot, decision = false, nil, nil, nil
                 if spec.kind == 'write' then
                     local ok, result, reason = pcall(campaign_write, spec.signature, args)
@@ -420,7 +458,7 @@ function M.new(protection)
                 return retval
             end)
         end
-        observe_checkpoint_queue()
+        if not self.local_mode then observe_checkpoint_queue() end
         self.hook_count, self.active = #prepared, true
         return true
     end

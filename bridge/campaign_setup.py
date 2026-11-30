@@ -31,6 +31,59 @@ def require_steam_save(pipe, expected=None):
     return directory
 
 
+class LocalHostSaveSession:
+    """Bind the existing new-game driver to this Steam session without mounting storage."""
+
+    def __init__(self, data, pipe, stop):
+        self.data, self.pipe, self.stop = data, pipe, stop
+
+    def enable_new(self, revision):
+        from campaign_start import _native_load_ready, campaign_stage
+        from load_preflight import LocalNewGameSource
+        from readonly_save_control import read_active_guard, read_connected_lobby
+
+        scope, _ = read_connected_lobby(self.data)
+        role = scope['role']
+        if (scope['game_pid'] != self.pipe.game_pid or scope['membership']['revision'] != revision
+                or self.pipe.membership_revision() != revision
+                or self.pipe.lobby_status() != ('owned' if role == 'H' else 'joined')):
+            raise ValueError('Die Steam-Lobby hat während der Auswahl gewechselt.')
+        binding = {'game_pid': self.pipe.game_pid, 'local_role': role, 'run_id': secrets.token_hex(16)}
+        write_json(self.data / 're2_coop_local_session.json', {
+            'schema': 1, **binding, 'revision': revision, 'session_id': scope['session_id']})
+        # Lua publishes after the managed callbacks are installed and a frame has elapsed.
+        # Only advertise new-game support once this particular role has reached an idle title.
+        deadline = time.monotonic() + 8
+        try:
+            while not self.stop.is_set():
+                try:
+                    guard = read_active_guard(self.data, local_binding=binding)
+                except (ValueError, OSError):
+                    guard = None
+                if guard and guard.get('new_game_supported') is True and _native_load_ready(guard):
+                    break
+                if time.monotonic() >= deadline:
+                    raise ValueError('RE2 hat die lokale Spielerrolle im Titelmenü noch nicht bestätigt.')
+                self.stop.wait(.1)
+            else:
+                raise ValueError('RE2 wurde während der Auswahl geschlossen.')
+        except (OSError, ValueError):
+            self.retire(self.data, binding)
+            raise
+        return LocalNewGameSource(self.data, binding), campaign_stage(
+            self.data, self.pipe.game_pid, None, None, self.stop, expected_role=role,
+            sync_enemies=True, new_game_available=True, local_binding=binding)
+
+    @staticmethod
+    def retire(data, binding):
+        path = data / 're2_coop_local_session.json'
+        try:
+            if _read_json(path).get('run_id') == binding['run_id']:
+                path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+
+
 class CampaignSetup:
     def __init__(self, data, pipe, game_exit):
         self.data = data

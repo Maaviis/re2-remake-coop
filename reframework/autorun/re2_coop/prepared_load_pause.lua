@@ -28,6 +28,7 @@ function M.new(guard, loader, guard_run_id, options)
     local release_loss_reason
 
     local function protection_matches()
+        if bound.protection.local_role then return guard:local_ready(bound.protection) end
         return guard.protection:matches(bound.protection) and (not bound.protection.campaign_namespace
             or guard:campaign_ready(bound.protection,true))
     end
@@ -176,6 +177,10 @@ function M.new(guard, loader, guard_run_id, options)
         if not guard.protection:ready() or guard.protection.current.game_pid ~= scope.game_pid then
             return false, 'protected_launch_required'
         end
+        local current = guard.protection.current
+        if current.local_role and (not new_game or current.local_role ~= scope.role
+            or current.session_id ~= scope.session_id or current.revision ~= scope.membership.revision
+            or not guard:local_ready(current)) then return false, 'invalid_load_pause_binding' end
         retired[id], count = true, count + 1
         bound = {id = id, scope = {game_pid=scope.game_pid, role=scope.role, session_id=scope.session_id,
             revision=scope.revision, attempt_id=scope.attempt_id, save_digest=scope.save_digest,
@@ -186,8 +191,8 @@ function M.new(guard, loader, guard_run_id, options)
             new_game=new_game and {scenario=new_game.scenario,difficulty=new_game.difficulty},
             checkpoint=checkpoint and {namespace=checkpoint.namespace,digest=checkpoint.digest},
             scenario=reference and reference.scenario or options.new_game.scenario(new_game.scenario),
-            protection={game_pid=guard.protection.current.game_pid, run_id=guard.protection.current.run_id,
-                campaign_namespace=guard.protection.current.campaign_namespace}}
+            protection={game_pid=current.game_pid, run_id=current.run_id, local_role=current.local_role,
+                campaign_namespace=current.campaign_namespace}}
         self.phase, self.reason, self.available = 'waiting_for_scene', '', false
         return true
     end

@@ -61,6 +61,17 @@ local function fixture(with_avatar)
     local env
     env = setmetatable({
         require = function(name)
+            if name == 're2_coop.sample_clock' then
+                local module=dofile('reframework/autorun/re2_coop/sample_clock.lua')
+                return {new=function(interval)
+                    f.uptime=0
+                    return module.new(interval,function()
+                        if f.clock_unavailable then error('native uptime unavailable') end
+                        return f.uptime
+                    end)
+                end}
+            end
+            if name == "re2_coop.held_equipment" then return dofile("reframework/autorun/re2_coop/held_equipment.lua") end
             if with_avatar and name == "re2_coop.campaign_avatar" then
                 return {
                     valid_motion = function(candidate) return type(candidate) == "table" and candidate.id == 160 end,
@@ -202,7 +213,10 @@ local function fixture(with_avatar)
         re = {
             on_pre_application_entry = function(name, callback)
                 assert(name == "UpdateBehavior")
-                f.update = callback
+                f.update = function()
+                    f.uptime=f.uptime+(f.frame_seconds or 1/120)
+                    callback()
+                end
             end,
             on_frame = function(callback) f.draw = callback end,
             on_draw_ui = function(callback) f.ui = callback end,
@@ -216,6 +230,8 @@ local function fixture(with_avatar)
             if filename == "re2_coop_native_peer.json" then return f.peer and "peer" or nil end
             if filename == "re2_coop_observer.json" then return f.observer and "observer" or nil end
             assert(filename == "re2_coop_guest_pose.json")
+            f.marker_reads=(f.marker_reads or 0)+1
+            if f.pose_read_error then error('pose file temporarily unreadable') end
             if f.bad_read then error("invalid file") end
             return "fixture"
         end},
@@ -606,6 +622,61 @@ local function campaign_peer(role, with_avatar)
     return guest
 end
 
+for _,role in ipairs({'H','G'}) do
+    local guest=campaign_peer(role,true)
+    guest.document.pose.motion={id=160}
+    guest.avatar_ready=true
+    render(guest);render(guest)
+    local created,clears=guest.created,guest.avatar_clears
+    guest.pose_read_error=true
+    render(guest)
+    assert(guest.created==created and guest.avatar_clears==clears,
+        'a file read exception must not rebuild a peer whose independent current campaign lease is valid')
+    guest.pose_read_error=false
+    guest.document.connected=false
+    render(guest)
+    assert(guest.avatar_clears>clears, 'an explicit disconnection must still clear the peer immediately')
+    local applied=guest.avatar_updates
+    guest.pose_read_error=true
+    render(guest);render(guest)
+    assert(guest.avatar_updates==applied,
+        'a file exception must never resurrect pose history after explicit disconnection')
+    guest.pose_read_error=false
+    guest.document.connected=true
+    guest.document.sequence=2
+    render(guest);render(guest)
+    clears=guest.avatar_clears
+    guest.pose_read_error=true
+    guest.now=106
+    render(guest)
+    assert(guest.avatar_clears>clears, 'read exceptions must not extend campaign or source leases')
+
+    local replaced=campaign_peer(role,true)
+    replaced.document.pose.motion={id=160}
+    replaced.avatar_ready=true
+    render(replaced);render(replaced)
+    clears=replaced.avatar_clears
+    replaced.pose_read_error=true
+    replaced.peer.snapshot_epoch='replacement'
+    render(replaced)
+    assert(replaced.avatar_clears>clears, 'cached poses must be rejected when native peer membership changes')
+end
+
+do
+    local guest=campaign_peer('G',true)
+    guest.document.pose.motion={id=160}
+    guest.avatar_ready=true
+    render(guest);render(guest)
+    local advances,clears=guest.avatar_advances,guest.avatar_clears
+    guest.clock_unavailable=true
+    render(guest)
+    assert(guest.avatar_advances==advances and guest.avatar_clears==clears,
+        'an unavailable uptime must pause interpolation without destroying the visible actor')
+    guest.now=106
+    render(guest)
+    assert(guest.avatar_clears>clears, 'clock failure must not extend an expired peer lease')
+end
+
 for _, role in ipairs({'H', 'G'}) do
     local guest = campaign_peer(role)
     guest.guard.load_hold.phase = 'releasing'
@@ -619,7 +690,7 @@ for _, role in ipairs({'H', 'G'}) do
     guest.document.pose.campaign_attempt_id = peer_attempt
     render(guest)
     guest.update()
-    assert(guest.created == 1 and guest.mesh_components == 1 and guest.writes == 1)
+    assert(guest.created == 1 and guest.mesh_components == 0 and guest.writes == 1, "campaign anchor must not load a stock mannequin")
     guest.document.sequence = 2
     guest.document.pose.position = {3, 4, 5}
     render(guest)
@@ -705,8 +776,10 @@ end
 
 do
     local guest = campaign_peer('G', true)
-    guest.document.pose.motion = {bank=1000,id=160,name='source_idle',frame=8,end_frame=48}
+    local list='sectionroot/animation/player/pl00/motion/test_guest_run.motlist'
+    guest.document.pose.motion = {bank=1000,id=160,bank_type=0x80000004,name='source_idle',frame=8,end_frame=48,list=list}
     guest.guard.load_hold.phase = 'releasing'
+    guest.document.pose.equipment = {weapon={joint='r_weapon',p={0,0,0},q={0,0,0,1},s={1,1,1}}}
     render(guest)
     assert(guest.avatar_updates==0)
     render(guest)
@@ -717,17 +790,20 @@ do
     assert(blocked == 1, 'the blocked native release must be diagnosed once per transition')
     guest.guard.load_hold.phase = 'released'
     render(guest)
-    assert(guest.avatar_updates==1 and guest.stock_drawn)
+    assert(guest.avatar_updates==1 and guest.resource_loads==0)
     guest.avatar_ready = true
     render(guest)
-    assert(guest.avatar_pose.motion.name=='source_idle' and not guest.stock_drawn)
+    assert(guest.avatar_pose.motion.name=='source_idle' and guest.mesh_components==0)
+    assert(guest.avatar_pose.motion.bank_type==0x80000004, 'scoped pose lost the peer bank type')
+    assert(guest.avatar_pose.motion.list==list,'live Lua marker discarded the actual peer motion resource')
+    assert(guest.avatar_pose.equipment.weapon.joint=='r_weapon')
     local previous_advances=guest.avatar_advances
     guest.update()
     guest.update()
     assert(guest.avatar_advances>previous_advances, 'rendered poses must advance between network reads')
     guest.document.sequence, guest.document.pose.motion = 2, nil
     render(guest)
-    assert(guest.stock_drawn, 'missing clip left the mannequin hidden')
+    assert(guest.mesh_components==0 and guest.resource_loads==0, 'missing clip substituted the stock mannequin')
     local clears = guest.avatar_clears
     guest.document.connected=false
     render(guest)
@@ -769,7 +845,7 @@ transition.campaign_object = true
 transition.guard.load_hold.phase = 'released'
 render(transition)
 transition.update()
-assert(transition.destroyed == 1 and transition.created == 2 and transition.mesh_components == 1,
+assert(transition.destroyed == 1 and transition.created == 2 and transition.mesh_components == 0,
     'a campaign must replace the bare diagnostic object with the visible partner')
 print("ok - authorized campaign playback replaces an existing diagnostic object")
 
@@ -825,7 +901,7 @@ guest.document.pose.observer_sequence = 2
 guest.document.pose.campaign_area = guest.native_area
 render(guest)
 guest.update()
-assert(guest.created == 2 and guest.mesh_components == 2, 'the partner did not join the confirmed new area')
+assert(guest.created == 2 and guest.mesh_components == 0, 'the partner did not join the confirmed new area')
 print("ok - both peers must report the new native map and area before the partner appears again")
 
 guest = campaign_peer('H')
@@ -845,4 +921,16 @@ render(guest)
 guest.update()
 assert(guest.created == 2, 'the next actual peer observation should restore the partner')
 print("ok - returning to an area requires a new peer observation, even if the old pose is still fresh")
+for _,fps in ipairs({30,60,120}) do
+    local timed=fixture()
+    timed.frame_seconds=1/fps
+    for frame=1,fps*10 do
+        timed.now=100+math.floor(frame/fps)
+        timed.document.written_at=timed.now
+        timed.update()
+    end
+    assert(timed.marker_reads==200,
+        'the production receiver must read current movement at 20 Hz at '..fps..' FPS')
+end
+print('ok - elapsed receiver cadence is independent of 30/60/120 FPS')
 print("27 Lua guest pose test groups, 0 failures")

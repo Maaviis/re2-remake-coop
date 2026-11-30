@@ -88,3 +88,38 @@ native.campaign_namespace = scope
 native.runtime_locked_files = 0
 assert(not runtime:poll() and not runtime:ready(), 'lost runtime protection stayed ready')
 print('Save protection: paired native/launch receipts, replay rejection and cached hook-safe expiry passed')
+
+local local_session = {schema=1,game_pid=42,run_id=id,local_role='G',revision=9,session_id=scope}
+local member = {revision=9,session_id=string.rep('d',32)}
+local lobby = {schema=1,written_at=101,steam_membership=member,connected=true,game_pid=42,
+    steam_lobby='joined',role='G',lobby={type='lobby_state',version=1,session_id=scope,data={connected=true}}}
+local peer = {schema=1,at=101,game_pid=42,revision=9,role='G',snapshot_epoch=string.rep('e',16)}
+documents = {}
+documents['re2_coop_local_session.json'] = local_session
+documents['re2_coop_lobby.json'],documents['re2_coop_native_peer.json']=lobby,peer
+local normal = M.new(runtime_options)
+now=101
+local compact={game_pid=42,run_id=id,local_role='G'}
+assert(normal:poll() and normal:matches(compact),'fresh paired guest did not acquire local policy')
+assert(not normal:matches({game_pid=42,run_id=id}),'local binding accepted a legacy command')
+for _, change in ipairs({
+    {local_session,'run_id','invalid'}, {local_session,'schema',2}, {local_session,'local_role','x'},
+    {local_session,'campaign_namespace',scope},
+    {lobby,'connected',false}, {lobby,'written_at',97}, {lobby,'written_at',102}, {lobby,'role','H'},
+    {lobby,'game_pid',41}, {lobby,'steam_lobby','owned'}, {lobby.lobby,'session_id',id},
+    {lobby.lobby.data,'connected',false}, {member,'revision',8}, {member,'session_id','bad'},
+    {peer,'at',97}, {peer,'at',102}, {peer,'game_pid',43}, {peer,'revision',8}, {peer,'role','-'},
+    {peer,'snapshot_epoch',''}}) do
+    local object,key,value=change[1],change[2],change[3]
+    local previous=object[key]
+    object[key]=value
+    assert(not normal:poll() and not normal:matches(compact),'stale local binding accepted: '..key)
+    object[key]=previous
+end
+local previous = M.new(runtime_options)
+assert(not previous:poll(),'a previous process heartbeat survived a new Lua VM')
+now=102;peer.at=102;lobby.written_at=102
+assert(previous:poll())
+local_session.local_role,lobby.role,lobby.steam_lobby,peer.role='H','H','owned','H'
+assert(previous:poll() and previous:matches({game_pid=42,run_id=id,local_role='H'}))
+print('Local receipts require matching fresh game, role, shared session and native membership')

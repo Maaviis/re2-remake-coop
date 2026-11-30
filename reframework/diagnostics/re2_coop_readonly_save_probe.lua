@@ -1,4 +1,4 @@
--- Opt-in load policy; active file locks and the native Steam barrier are required.
+-- Paired local role policies and opt-in protected diagnostic loads.
 if reframework:get_game_name() ~= 're2' then return end
 local protection = require('re2_coop.save_protection').new({runtime=true})
 if not protection.requested then return end
@@ -55,6 +55,28 @@ add_observation('re2_coop.world_item_state', nil, 'native_world_item_placements'
 local cached_lobby, cached_peer, cached_peer_release
 local consumed_attempts = {}
 local last_policy, last_report, last_command, prepared_load
+if area_ok then
+    area_module.local_scene_start = function()
+        local held = guard.local_mode and guard.active and guard.local_binding
+        local scope = prepared_load and prepared_load.new_game and prepared_load.scope
+        if held and scope and scope.game_pid == held.game_pid and scope.role == held.local_role
+            and scope.session_id == held.session_id and scope.membership.revision == held.revision
+            and last_policy and loader.request_id == last_policy
+            and (loader.phase == 'loading' or loader.phase == 'scene_loaded') then
+            local now = os.time()
+            local peer_current = cached_peer and cached_peer.game_pid == held.game_pid
+                and cached_peer.role == held.local_role and cached_peer.revision == held.revision
+                and type(cached_peer.at) == 'number' and now >= cached_peer.at and now-cached_peer.at <= 2
+            -- The native intro can play before the first world observation. Leave
+            -- an active hold and every joint release/rehold transition to its owner.
+            return scope, last_policy, peer_current and load_pause and (load_pause.phase == 'waiting_for_scene'
+                or load_pause.phase == 'released' and load_pause.reason == '')
+        end
+    end
+    area_module.local_guest_start = function()
+        return area_module.owns_guest_start(guard,loader,last_policy,prepared_load)
+    end
+end
 local staged_load
 local staged_load_age = 20
 local command_error = ''
@@ -159,6 +181,13 @@ end
 local function apply_command(value, now, previous_stage)
     if not guard.protection:matches(value.protection) then return 'protected_launch_required' end
     local new, checkpoint = value.schema == 4, value.schema == 5
+    if guard.local_mode then
+        if not new then return 'local_new_game_required' end
+        local scope, held = value.lobby_load, guard.local_binding
+        if not guard:local_ready(value.protection) or type(scope) ~= 'table' or type(scope.membership) ~= 'table'
+            or scope.role ~= held.local_role or scope.session_id ~= held.session_id
+            or scope.membership.revision ~= held.revision then return 'lobby_load_no_longer_prepared' end
+    end
     if guard.campaign_mode and ((not new and not checkpoint) or not guard:campaign_ready(value.protection)) then
         return 'campaign_mount_not_ready'
     end
@@ -323,7 +352,16 @@ re.on_pre_application_entry('UpdateBehavior', function()
     if now == last_report then return end
     last_report = now
     guard.protection:poll()
-    local mount = guard:sync_campaign_mount(not loader:is_in_progress())
+    local mount
+    if guard.local_mode then
+        if guard:sync_local_policy(not loader:is_in_progress()) then
+            staged_load, prepared_load, last_policy = nil, nil, nil
+            command_error, cached_peer, cached_peer_release = '', nil, nil
+            begin_generation()
+        end
+    else
+        mount = guard:sync_campaign_mount(not loader:is_in_progress())
+    end
     if previous_world and not mount and loader.phase == 'scene_loaded' then
         local read, peer = pcall(json.load_file, 're2_coop_native_peer.json')
         local ok, history = pcall(guard.retire_campaign,guard,previous_world,read and peer,now)
@@ -377,16 +415,20 @@ re.on_pre_application_entry('UpdateBehavior', function()
         end
     end
     local bound = guard.protection:ready() and guard.protection.current
+    if guard.local_mode and not guard:local_ready(bound) then bound = nil end
+    local held_role = guard.local_binding and guard.local_binding.local_role
     local state = {schema = 1, at = now, active = guard.active, hooks = guard.hook_count,
-        protection_active = guard.protection:ready(),
+        protection_active = held_role ~= nil or (not guard.local_mode and guard.protection:ready()),
+        local_role = held_role, guest_writes_blocked = guard.guest_writes_blocked,
         runtime_protection = not not (bound and bound.runtime),
         protection_error = guard.protection.reason,
         protection = bound and {game_pid = bound.game_pid, run_id = bound.run_id,
-            campaign_namespace = bound.campaign_namespace} or nil,
+            campaign_namespace = bound.campaign_namespace, local_role = bound.local_role} or nil,
         campaign_mount_ready = mount and bound and guard:campaign_ready(bound) and mount or nil,
         guard_run_id = guard_run_id,
         load_hold = load_pause and load_pause:snapshot() or nil,
-        new_game_supported = fresh_driver ~= nil and load_pause ~= nil and (not guard.campaign_mode or mount ~= nil),
+        new_game_supported = fresh_driver ~= nil and load_pause ~= nil and (not guard.local_mode or bound ~= nil)
+            and (not guard.campaign_mode or mount ~= nil),
         checkpoint_supported = checkpoint_supported() and guard.campaign_mode == true and mount ~= nil,
         staged_load = staged_load and {id=staged_load.id,requested_at=staged_load.requested_at},
         prepared_load = last_policy == loader.request_id and prepared_load or nil,
@@ -450,7 +492,7 @@ re.on_pre_application_entry('UpdateBehavior', function()
         local read, request = pcall(json.load_file, 're2_coop_checkpoint_request.json')
         state.host_checkpoint = host_checkpoint(read and request, state, manager, flow, now)
     end
-    if checkpoint_catalog then
+    if checkpoint_catalog and not guard.local_mode then
         local read, native = pcall(json.load_file, 're2_coop_native_save_guard.json')
         local receipt = checkpoint_catalog(read and native, state, manager, flow, gui, now)
         if receipt then json.dump_file('re2_coop_checkpoint_catalog.json', receipt) end

@@ -22,6 +22,7 @@ class SteamPackageBuildTests(unittest.TestCase):
         names.update({
             'runtime/python.exe', 'runtime/python313.dll', 'runtime/python313.zip', 'runtime/python313._pth',
             'runtime/extra.pyd', 'third-party/REFramework-LICENSE.txt', 'third-party/NOTICE.md',
+            'reframework/diagnostics/re2_coop_cutscene_sync_experiment.lua',
         })
         self.payload = {name: ('fixture:' + name).encode('utf-8') for name in names}
         for name, content in self.payload.items():
@@ -77,6 +78,7 @@ class SteamPackageBuildTests(unittest.TestCase):
                 're2-coop/checkpoint_archive_link.py',
                 're2-coop/checkpoint_start.py',
                 're2-coop/door_witness.py',
+                're2-coop/local_enemy_observation.py',
                 're2-coop/interrupted_checkpoint.py',
                 're2-coop/steam_snapshot_transfer.py',
                 're2-coop/world_item_witness.py',
@@ -91,6 +93,14 @@ class SteamPackageBuildTests(unittest.TestCase):
             self.assertEqual(json.loads(archive.read('re2-coop/build-info.json')), {'source_commit': 'a' * 40})
         self.assertEqual(result['source_commit'], 'a' * 40)
         self.assertEqual(result['files'], len(expected))
+
+    def test_shipping_instructions_require_native_playback_before_host_skip(self):
+        create_steam_archive(self.package, self.output)
+        with zipfile.ZipFile(self.output) as archive:
+            guide = archive.read('ZUERST_LESEN.txt').decode('utf-8-sig')
+            self.assertIn('Synchronisierter Skip ist ausgeschaltet', guide)
+            self.assertNotIn('den Host-Skip wiederholen', guide)
+            self.assertFalse(any('/diagnostics/' in name for name in archive.namelist()))
 
     def test_changed_native_lobby_plugin_rejects_archive_before_creating_output(self):
         plugin = self.package / LOBBY_FILES[0]

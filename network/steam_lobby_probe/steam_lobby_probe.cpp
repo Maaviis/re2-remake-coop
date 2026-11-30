@@ -481,7 +481,6 @@ std::string_view protect_campaign() {
         poll_runtime_save_protection = poll;
         if (!begin(path.c_str())) return "error active save copy could not be protected";
         runtime_save_protection_started = true;
-        native_peer_report = game_directory / L"reframework/data/re2_coop_native_peer.json";
         return "accepted protect-campaign";
     } catch (const std::exception&) {
         return "error active save copy could not be protected";
@@ -854,7 +853,7 @@ void refresh_lobby() {
     }
 }
 
-void publish_protected_peer() {
+void publish_native_peer() {
     if (native_peer_report.empty()) {
         return;
     }
@@ -938,6 +937,7 @@ thread_local HWND inactive_window{};
 Clock::time_point last_frame{};
 void service_transport(std::string_view (*control)(std::string_view)) {
     refresh_lobby();
+    peer_probe.poll(lobby.joined);
     controls.poll(control);
     pose_controls.poll(execute_pose);
     snapshot_controls.poll(execute_snapshot);
@@ -948,7 +948,7 @@ void service_transport(std::string_view (*control)(std::string_view)) {
         const auto path = active_save_directory();
         poll_runtime_save_protection(path.empty() ? nullptr : path.c_str());
     }
-    publish_protected_peer();
+    publish_native_peer();
 }
 void CALLBACK background_transport(HWND window, UINT, UINT_PTR, DWORD) {
     if (window != inactive_window || !IsWindow(window)) return;
@@ -1002,9 +1002,9 @@ void start_installed_bridge() {
             return;
         }
         game_directory = game_executable.parent_path();
+        native_peer_report = game_directory / L"reframework/data/re2_coop_native_peer.json";
         wchar_t guarded_launch[2]{};
         if (GetEnvironmentVariableW(L"RE2_COOP_SAVE_GUARD_RUN_ID", guarded_launch, 2) != 0) {
-            native_peer_report = game_executable.parent_path() / L"reframework" / L"data" / L"re2_coop_native_peer.json";
             return;
         }
         const auto started = coop::start_packaged_bridge(game_executable.parent_path(), GetCurrentProcessId());

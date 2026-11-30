@@ -2,6 +2,7 @@
 if reframework:get_game_name() ~= "re2" then return end
 
 local campaign = require("re2_coop.campaign_pose_scope")
+local held = require("re2_coop.held_equipment")
 local avatar_ok, avatar_module = pcall(require, "re2_coop.campaign_avatar")
 local avatar
 if avatar_ok and type(avatar_module) == "table" and type(avatar_module.new) == "function"
@@ -19,7 +20,7 @@ local mannequin_base = "objectroot/setmodel/sm3x_artifactprops/sm32/sm32_256_man
     .. "sm32_256_mannequin01a_00ms"
 local mannequin_mesh = mannequin_base .. ".mesh"
 local mannequin_material = mannequin_base .. "_mat.mdf2"
-local updates = 0
+local sample_clock = require('re2_coop.sample_clock').new(0.05)
 local marker
 local test_enabled = false
 local mannequin_enabled = false
@@ -62,7 +63,8 @@ local function fresh(timestamp, limit)
 end
 
 local function read_marker()
-    local contents = fs.read(filename)
+    local read_ok, contents = pcall(fs.read, filename)
+    if not read_ok then return nil, 'unreadable' end
     if type(contents) ~= "string" or contents == "" or #contents > 4096 then return nil end
     local data = json.load_string(contents)
     if type(data) ~= "table" or data.schema ~= 1 or data.connected ~= true
@@ -84,7 +86,7 @@ local function read_marker()
     local motion
     local candidate = data.pose.motion
     if avatar and data.pose.campaign_attempt_id and avatar_module.valid_motion(candidate) then
-        motion = {bank=candidate.bank, id=candidate.id, name=candidate.name,
+        motion = {bank=candidate.bank, id=candidate.id, name=candidate.name, bank_type=candidate.bank_type,list=candidate.list,
             frame=candidate.frame, end_frame=candidate.end_frame}
     end
     return {
@@ -99,6 +101,9 @@ local function read_marker()
         observer_run_id = data.pose.observer_run_id,
         observer_sequence = data.pose.observer_sequence,
         motion = motion,
+        body_model = data.pose.body_model,
+        equipment = type(data.pose.equipment) == "table" and data.pose.equipment or nil,
+        head_rotation = valid_vector(data.pose.head_rotation, 4) and data.pose.head_rotation or nil,
         rotation = {x = x, y = y, z = z, w = w},
         origin = Vector3f.new(position[1], position[2], position[3]),
         tip = Vector3f.new(position[1] + axis_length * dx, position[2] + axis_length * dy,
@@ -196,7 +201,7 @@ end
 
 local function same_motion(a, b)
     if not a or not b then return a == b end
-    return a.bank == b.bank and a.id == b.id and a.name == b.name
+    return a.bank == b.bank and a.id == b.id and a.name == b.name and a.bank_type == b.bank_type and a.list==b.list
         and a.frame == b.frame and a.end_frame == b.end_frame
 end
 
@@ -224,7 +229,12 @@ local function validate_test_pose(pose)
         end
         local a, b = pose.rotation, accepted_pose.rotation
         same_pose = same_vector(pose.origin, accepted_pose.origin) and same_vector(a, b) and a.w == b.w
-        if pose.sequence == accepted_pose.sequence and (not same_pose or not same_motion(pose.motion, accepted_pose.motion)) then
+        local head, previous = pose.head_rotation, accepted_pose.head_rotation
+        local same_head = head == previous or (head and previous and head[1]==previous[1] and head[2]==previous[2]
+            and head[3]==previous[3] and head[4]==previous[4])
+        if pose.sequence == accepted_pose.sequence and (not same_head or not same_pose or pose.body_model ~= accepted_pose.body_model
+            or not held.same(pose.equipment, accepted_pose.equipment)
+            or not same_motion(pose.motion, accepted_pose.motion)) then
             return nil, "remote pose changed at the same sequence"
         end
     end
@@ -314,7 +324,7 @@ local function apply_test_pose(pose, same_pose)
             error("Transform setters unavailable")
         end
         local campaign_object = campaign_enabled()
-        local attach_mannequin = (campaign_object or mannequin_enabled) and prepare_mannequin(object_type)
+        local attach_mannequin = not campaign_object and mannequin_enabled and prepare_mannequin(object_type)
         owned_object = create:call(nil, campaign_object and "RE2CoopRemotePlayer" or "RE2CoopRemotePoseTest")
         destroy_object = destroy
         if owned_object == nil then error("could not create test object") end
@@ -335,7 +345,6 @@ end
 
 local function verify_test_pose(pose)
     if not sdk.is_managed_object(owned_object) then error("test object no longer exists") end
-    if campaign_enabled() and mannequin_renderer == nil then error("campaign mannequin unavailable") end
     local transform = owned_object:call("get_Transform")
     if transform == nil then error("test object has no transform") end
     local p, q = pose.origin, pose.rotation
@@ -363,7 +372,7 @@ local function verify_test_pose(pose)
     campaign_verified = campaign_enabled()
 end
 
-local function update_avatar(player, pose, viewer_role)
+local function update_avatar(player, pose, viewer_role, sampled_at)
     if avatar_failed then
         if avatar_cleanup_error then clear_avatar() end
         return
@@ -375,30 +384,22 @@ local function update_avatar(player, pose, viewer_role)
         end
         return
     end
-    local ok, ready, reason = pcall(avatar.update, avatar, player, pose, viewer_role)
+    local ok, ready, reason = pcall(avatar.update, avatar, player, pose, viewer_role, sampled_at)
     local detail = ok and (reason or (ready and 'visible' or 'renderer_pending')) or tostring(ready)
     if detail ~= last_render_reason then
         last_render_reason = detail
         log.info("RE2_COOP_CAMPAIGN_AVATAR " .. detail)
     end
-    if ok and ready == avatar_visible then return end
-
-    local switched = pcall(function()
-        local show_mannequin = not (ok and ready)
-        owned_object:call("set_DrawSelf", show_mannequin)
-        assert(owned_object:call("get_DrawSelf") == show_mannequin)
-    end)
-    if not ok or not switched then
+    if not ok then
         avatar_failed = true
         clear_avatar()
-        pcall(owned_object.call, owned_object, "set_DrawSelf", true)
         avatar_visible = false
         return
     end
     avatar_visible = ready
 end
 
-local function advance_avatar()
+local function advance_avatar(sampled_at)
     if not avatar_visible then return end
     local player = current_player()
     if not pose_is_fresh(accepted_pose) or not player or player:get_address() ~= local_player_address
@@ -406,13 +407,13 @@ local function advance_avatar()
         remove_test_object()
         return
     end
-    if avatar:advance() == false then
+    if not sampled_at then return end
+    if avatar:advance(sampled_at) == false then
         avatar_visible = false
-        if owned_object then owned_object:call("set_DrawSelf", true) end
     end
 end
 
-local function update_test(player, pose, sample_due, viewer_role)
+local function update_test(player, pose, sample_due, viewer_role, sampled_at)
     if not test_enabled and not campaign_enabled() then
         if remove_test_object() then accepted_pose = nil end
         local_player_address, local_scene_address = nil, nil
@@ -456,9 +457,9 @@ local function update_test(player, pose, sample_due, viewer_role)
     end
     if sample_due then
         apply_test_pose(pose, same_pose)
-        if playing_campaign then update_avatar(player, pose, viewer_role) end
+        if playing_campaign then update_avatar(player, pose, viewer_role, sampled_at) end
     elseif playing_campaign then
-        advance_avatar()
+        advance_avatar(sampled_at)
     end
 end
 
@@ -493,10 +494,9 @@ local function terminal_command(player)
 end
 
 re.on_pre_application_entry("UpdateBehavior", function()
-    updates = updates + 1
-    local sample_due = updates % 6 == 0
-    if not sample_due and pending_readback == nil then
-        local ok, err = pcall(advance_avatar)
+    local sample_due, sampled_at = sample_clock()
+    if not sampled_at or (not sample_due and pending_readback == nil) then
+        local ok, err = pcall(advance_avatar, sampled_at)
         if not ok then
             log.info("RE2_COOP_CAMPAIGN_AVATAR interpolation stopped: " .. tostring(err))
             remove_test_object()
@@ -507,8 +507,15 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if sample_due then terminal_command(ok and player or nil) end
     marker = nil
     if ok and player ~= nil then
-        local read_ok, result = pcall(read_marker)
-        if read_ok then marker = result end
+        local read_ok, result, reason = pcall(read_marker)
+        if read_ok then
+            marker = result
+            if reason == 'unreadable' and avatar_visible and campaign_enabled() and pose_is_fresh(accepted_pose) then
+                -- Admission below still checks the live native binding and
+                -- both campaign leases. Never refresh the cached source age.
+                marker = accepted_pose
+            end
+        end
     end
     local pose = pose_is_fresh(marker) and marker or nil
     local viewer_role
@@ -544,7 +551,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
             if pose then viewer_role = scope.role end
         end
     end
-    local test_ok, err = pcall(update_test, ok and player or nil, pose, sample_due, viewer_role)
+    local test_ok, err = pcall(update_test, ok and player or nil, pose, sample_due, viewer_role, sampled_at)
     if not test_ok then
         if campaign_enabled() then campaign_retired = true end
         test_enabled = false

@@ -16,12 +16,13 @@ _LOAD_TRANSITION_REASONS = {'selection_changed', 'local_source_unavailable',
 
 
 class PreparedCheckpoint:
-    def __init__(self, data, game_pid, role, *, checkpoint_policy=None):
+    def __init__(self, data, game_pid, role, *, checkpoint_policy=None, local_binding=None):
         self.data = data
         self.game_pid = game_pid
         self.role = role
         self.reader = LoadStateFile(data)
         self.checkpoint_policy = checkpoint_policy
+        self.local_binding = local_binding
 
     def _read_binding(self, guard):
         link, lobby = read_connected_lobby(self.data)
@@ -40,6 +41,9 @@ class PreparedCheckpoint:
         if not isinstance(admitted, dict) or set(admitted) not in ({'scope', 'reference'}, {'scope', 'new_game'},
                 {'scope', 'reference', 'checkpoint', 'preparation_id'}):
             raise ValueError('no native load admitted by the prepared Steam lobby')
+        if self.local_binding is not None and (set(admitted) != {'scope', 'new_game'}
+                                               or guard['protection'] != self.local_binding):
+            raise ValueError('local campaign role requires an admitted new game')
         check = lobby.get('load_check')
         run_id = guard.get('guard_run_id')
         if (not check or check['phase'] == 'checking' or not isinstance(run_id, str) or not 0 < len(run_id) <= 128
@@ -94,7 +98,7 @@ class PreparedCheckpoint:
         return scope, reference, shared
 
     def _capture(self, session_id):
-        guard = read_active_guard(self.data, protected=True)
+        guard = read_active_guard(self.data, protected=True, local_binding=self.local_binding)
         binding = self._read_binding(guard)
         scope, reference, shared = binding
         request_id = state_digest(scope)[:32]
@@ -111,7 +115,7 @@ class PreparedCheckpoint:
             checkpoint = self.reader.for_load(request_id, reference)['state']['checkpoint']
             if resuming and checkpoint['difficulty'] != shared['checkpoint']['difficulty']:
                 raise ValueError('native checkpoint difficulty differs from the selected archive')
-        latest = read_active_guard(self.data, protected=True)
+        latest = read_active_guard(self.data, protected=True, local_binding=self.local_binding)
         if (latest['protection'] != guard['protection'] or self._read_binding(latest) != binding
                 or held_pause(latest, request_id) != pause
                 or latest.get('load_request_id') != request_id

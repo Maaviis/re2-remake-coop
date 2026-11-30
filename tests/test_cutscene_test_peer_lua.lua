@@ -80,14 +80,16 @@ sim.publish(local_state)
 keys[0x71]=true
 assert(sim.poll(false).peer.phase=='waiting')
 keys[0x71]=false
-local_state.phase='playing'; local_state.vote=1; local_state.decision='request'
+local_state.phase='playing'; local_state.vote=0; local_state.decision='none'
 sim.publish(local_state); sim.poll(false)
 keys[0x72]=true
-assert(sim.poll(false).peer.decision=='decline')
-keys[0x72]=false
-local_state.vote=2; sim.publish(local_state); sim.poll(false)
-keys[0x71]=true
-assert(sim.poll(false).peer.decision=='accept')
+assert(sim.poll(false).peer.decision=='none')
+keys[0x72]=false;keys[0x73]=true
+assert(sim.poll(false).peer.decision=='none', 'the simulated guest cannot initiate')
+keys[0x73]=false
+local_state.vote,local_state.decision,local_state.phase=1,'host_skipped','ended'
+sim.publish(local_state)
+assert(sim.poll(false).peer.phase=='ended' and sim.poll(false).peer.decision=='none')
 local_state.occurrence=2; local_state.phase='waiting'; local_state.vote=0; local_state.decision='none'
 sim.publish(local_state); assert(sim.poll(false).peer==nil)
 keys[0x71]=false; sim.poll(false)
@@ -103,7 +105,7 @@ files[status_file]={schema=1,game_pid=saved_status.game_pid,attempt_id=saved_sta
 missing,stopped=sim.poll(false)
 assert(not missing and not stopped, 'an older request must not terminate the current test')
 files[status_file]=saved_status
-assert(sim.poll(false).peer==nil, 'a key held during the gap must not vote on reconnect')
+assert(sim.poll(false).peer==nil, 'a key held during the gap must not signal arrival on reconnect')
 keys[0x71]=false; sim.poll(false)
 keys[0x71]=true
 assert(sim.poll(false).peer.phase=='waiting', 'the held occurrence must accept a new arrival after recovery')
@@ -125,14 +127,10 @@ for number=1,3 do
     assert(model:admit(event,'movie'))
     keys[0x71]=false; sync()
     assert(not sim.preview_ready(), 'playing story event admitted the preview')
-    model:request(); sync()
-    keys[0x72]=true; sync()
-    assert(not model:authorized())
-    keys[0x72]=false; sync()
-    model:request(); sync()
-    keys[0x71]=true; sync()
-    assert(model:authorized())
-    model:finish('movie'); keys[0x71]=false; sync()
+    assert(model:host_menu('movie')); sync()
+    assert(sim.poll(false).peer.phase=='playing')
+    model:finish('movie',true); sync()
+    assert(sim.poll(false).peer.phase=='ended' and sim.poll(false).peer.vote==0)
     assert(sim.preview_ready(), 'completed story event did not unlock explicit F5 admission')
 end
 -- The replay mailbox only supplies inputs to this verified solo start.
@@ -187,4 +185,4 @@ empty_bridge_read=true
 now=now+4
 native.at,receipt.at=now,now
 assert(not launcher:admitted(), 'a missing bridge record must expire at the original freshness bound')
-print('Protected solo launch, distinct simulated arrival/votes and irreversible cancellation passed')
+print('Protected solo launch, simulated guest arrival and host completion and irreversible cancellation passed')

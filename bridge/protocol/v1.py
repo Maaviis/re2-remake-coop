@@ -35,6 +35,13 @@ PREPARE_STATES = ("preparing", "package_mismatch", "guest_window", "cloud_enable
 CUTSCENE_FIELDS = {"event", "occurrence", "phase", "vote", "decision"}
 CUTSCENE_SCOPE = {"version", "type", "session_id", "request_id", "package_commit",
                   "attempt_id", "role", "challenge"}
+HOST_SKIP_TYPES = ("host_skip_end", "host_skip_ack", "host_skip_probe")
+HOST_SKIP_FIELDS = CUTSCENE_SCOPE - {"challenge"} | {"event", "occurrence"}
+
+
+def valid_host_skip(event, occurrence):
+    return (type(event) is int and event in (20011, 10001)
+            and type(occurrence) is int and 1 <= occurrence <= MAX_SAFE_INTEGER)
 
 
 class ProtocolError(ValueError):
@@ -104,7 +111,8 @@ def check_cutscene_state(state):
             or type(state["occurrence"]) is not int or not 1 <= state["occurrence"] <= MAX_SAFE_INTEGER
             or state["phase"] not in ("waiting", "playing", "ended")
             or type(state["vote"]) is not int or not 0 <= state["vote"] <= MAX_SAFE_INTEGER
-            or state["decision"] not in ("none", "request", "accept", "decline")
+            or state["decision"] not in ("none", "request", "accept", "decline", "host_skipped")
+            or state["decision"] == "host_skipped" and (state["phase"] != "ended" or state["vote"] != 1)
             or (state["vote"] == 0) != (state["decision"] == "none")):
         raise ProtocolError("invalid native cutscene state")
 
@@ -130,6 +138,7 @@ def _check_message(message, *, steam_pose):
         "cutscene_poll": CUTSCENE_SCOPE,
         "pose_resync": {"version", "type", "session_id", "request_id", "challenge"},
         "cutscene_reply": CUTSCENE_SCOPE | {"state", "age"},
+        **dict.fromkeys(HOST_SKIP_TYPES, HOST_SKIP_FIELDS),
     } if steam_pose else {}
     if not isinstance(kind, str) or kind not in MESSAGE_FIELDS.keys() | lobby_fields.keys():
         raise ProtocolError("unknown message type")
@@ -219,18 +228,26 @@ def _check_message(message, *, steam_pose):
         for key in ("session_id", "request_id", "challenge"):
             if not isinstance(message[key], str) or not REQUEST_ID.fullmatch(message[key]):
                 raise ProtocolError("invalid pose resync scope")
-    elif kind in ("cutscene_poll", "cutscene_reply"):
-        for key in ("session_id", "request_id", "attempt_id", "challenge"):
+    elif kind in ("cutscene_poll", "cutscene_reply", *HOST_SKIP_TYPES):
+        ids = ("session_id", "request_id", "attempt_id")
+        if kind not in HOST_SKIP_TYPES:
+            ids += ("challenge",)
+        for key in ids:
             if not isinstance(message[key], str) or not REQUEST_ID.fullmatch(message[key]):
                 raise ProtocolError("invalid cutscene scope")
         if (message["role"] not in ("H", "G") or not isinstance(message["package_commit"], str)
                 or not re.fullmatch("[0-9a-f]{40}", message["package_commit"])):
             raise ProtocolError("invalid cutscene peer identity")
+        if kind in HOST_SKIP_TYPES and (message["role"] != ("H" if kind == "host_skip_end" else "G")
+                or not valid_host_skip(message["event"], message["occurrence"])):
+            raise ProtocolError("invalid host skip confirmation")
         if kind == "cutscene_reply":
             if type(message["age"]) is not int or not 0 <= message["age"] <= 2:
                 raise ProtocolError("invalid cutscene observation age")
             if message["state"] is not None:
                 check_cutscene_state(message["state"])
+                if message["state"]["decision"] == "host_skipped" and message["role"] != "H":
+                    raise ProtocolError("only host can report a completed skip")
     elif kind == "lobby_state":
         from lobby_sync import validate_state
         _check_authority(message, 1)

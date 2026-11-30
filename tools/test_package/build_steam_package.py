@@ -24,11 +24,16 @@ LOBBY_FILES = (
     'reframework/autorun/re2_coop_guest_equipment.lua',
     'reframework/autorun/re2_coop/guest_equipment.lua',
     'reframework/autorun/re2_coop_cutscenes.lua',
+    'reframework/autorun/re2_coop/host_skip.lua',
     'reframework/autorun/re2_coop/cutscenes.lua',
     'reframework/autorun/re2_coop/cutscene_test_peer.lua',
     'reframework/autorun/re2_coop/scene_replay.lua',
     'reframework/autorun/re2_coop/campaign_avatar.lua',
+    'reframework/autorun/re2_coop/motion_identity.lua',
+    'reframework/autorun/re2_coop/owned_character_controller.lua',
+    'reframework/autorun/re2_coop/held_equipment.lua',
     'reframework/autorun/re2_coop/campaign_pose_scope.lua',
+    'reframework/autorun/re2_coop/sample_clock.lua',
     'reframework/autorun/re2_coop_campaign_enemies.lua',
     'reframework/autorun/re2_coop/door_state.lua',
     'reframework/autorun/re2_coop/world_item_state.lua',
@@ -59,7 +64,8 @@ BRIDGE_FILES = (
     'guest_checkpoint_archive.py',
     'checkpoint_transfer.py', 'checkpoint_transfer_binding.py', 'checkpoint_archive_link.py', 'checkpoint_start.py',
     'door_witness.py', 'enemy_live.py', 'enemy_witness.py', 'guest_enemy_file.py', 'interrupted_checkpoint.py',
-    'coop_diagnostics.py', 'guest_equipment_format.py', 'guest_equipment_link.py', 'guest_equipment_store.py',
+    'local_enemy_observation.py',
+    'coop_diagnostics.py', 'guest_equipment_format.py', 'guest_equipment_link.py', 'guest_equipment_store.py', 'host_skip_link.py',
     'guest_pose.py', 'load_preflight.py', 'load_witness.py', 'lobby_control.py', 'lobby_sync.py', 'observer.py',
     'pose_bridge.py', 'prepared_checkpoint.py', 'prepared_load_pause.py', 'readonly_save_control.py',
     'save_catalog.py', 'steam_pose_bridge.py', 'steam_snapshot_transfer.py',
@@ -104,33 +110,41 @@ def create_steam_archive(package, output):
         '   und bestätigt sie im Multiplayer-Menü.\n'
         '   Der Host sieht „Spiel starten“ dauerhaft. Beide Spieler müssen\n'
         '   bereit sein; danach startet der Host dort die Kampagne.\n\n'
-        'Für den Kampagnentest auf beiden PCs isolierte Testprofile mit vorhandenen\n'
-        'RE2-Systemdaten verwenden und Steam Cloud für RE2 deaktivieren. Für „Neues Spiel“\n'
-        'die private Lobby öffnen und die Einladung auf dem zweiten PC annehmen. Der Host\n'
-        'wählt „Neues Spiel“. Der Gast bleibt im Titelmenü. Sein Koop-Ordner wird automatisch\n'
-        'vorbereitet. Beide Spiele bleiben geöffnet. Der Host wählt Figur und Schwierigkeit. Beide bestätigen\n'
-        'ihre Bereitschaft. Ein Szenario-Spielstand wird nur beim Slot-Laden benötigt.\n'
-        'Einzeltest: Host-Lobby leer lassen, „Neues Spiel“ und danach\n'
-        '„Solotest starten (Leon A, Normal)“ wählen. F5 schaltet im freien Spiel\n'
-        'die Gastfigur ein oder aus. Sie übernimmt deine Bewegung. Bei einer erkannten Szene\n'
-        'lässt F2 den Gast ankommen und startet die Wiedergabe. Für den ersten Test\n'
-        'F2 einmal drücken und die Szene mit Bild und Ton weiterlaufen lassen.\n'
-        'F6 fragt den Skip an, F2 stimmt als Gast zu,\n'
-        'F3 lehnt als Gast ab. F4 fragt als Gast an, F7/F8 antwortet als Spieler.\n'
-        'Mit zwei Spielern startet die Szene automatisch, sobald beide sie erreichen.\n'
-        'Koop-Diagnosen beider PCs liegen beim Host in reframework/data/re2_coop_logs/<Sitzungs-ID>/timeline.jsonl.\n'
-        'Dort liegen auch scene-*.jsonl für beobachtete Cutscenes. Im geschützten Solotest aus dem RE2-Ordner:\n'
-        're2-coop\\runtime\\python.exe re2-coop\\session_replay.py "PFAD-ZUR-AUFNAHME.jsonl" --game .\n'
-        'Für den Wiederbeitritt vom Host-Checkpoint gehen beide ins frische RE2-Titelmenü. In der neuen Lobby\n'
-        'wählt der Host unter Spiel laden seinen Koop-Spielstand. Beide bestätigen Bereit, der Host startet.\n'
-        'Der Gast braucht keinen eigenen Szenario-Spielstand. Hat der Guard in diesem Prozess schon einen\n'
-        'Ladeversuch registriert, RE2 über Steam neu öffnen, bevor der Host den Checkpoint auswählt.\n'
-        'Gastinventar testen: Nach der gemeinsamen Kampagnenfreigabe die Ausrüstung auf beiden PCs vergleichen.\n'
-        'Nur der Gast verbraucht Munition. Beim erneuten Beitritt mit demselben Steam-Konto zur selben\n'
-        'geschützten Kampagne soll er seinen zuletzt beim Host gesicherten Bestand erhalten.\n'
-        'Die Meldung RE2_COOP_GUEST_EQUIPMENT guest_restore_verified im REFramework-Log des Gasts\n'
-        'bestätigt das native Rücklesen nach der Übernahme.\n'
-        'Die Zwei-Konten-Abnahme im Spiel steht aus.\n\n'
+        'MVC-Test mit zwei PCs und getrennten Steam-Konten\n'
+        'Vor dem Test bestehende Spielstände bei geschlossenem RE2 sichern und die Sicherung prüfen.\n'
+        'Auf beiden PCs isolierte Testprofile verwenden. Ein neues Spiel kann den lokalen\n'
+        'Host-Autosave ersetzen. Zum Wiederherstellen RE2 und Steam schließen.\n\n'
+        '1. Neues Spiel in der verbundenen Host-Lobby wählen, Geschichte und Schwierigkeit festlegen.\n'
+        '   Der Gast bleibt im Titelmenü. Beide drücken Bereit, der Host drückt Spiel starten.\n'
+        '2. Synchronisierter Skip ist ausgeschaltet. Beide lassen das Trucker-Intro und Leons\n'
+        '   Autofahrt vollständig laufen. Beide lassen Überspringen unberührt und prüfen Bild und Ton.\n'
+        '3. An der Tankstelle getrennt gehen und drehen. Beide müssen den Partner gehen sehen.\n'
+        '   Gemeinsam zur Ladentür, Eingangsszene vollständig ansehen, danach erneut gehen und drehen.\n'
+        '4. Bei Stillstand Uhrzeit und letzte Spielaktion beider Rollen notieren. Vor dem\n'
+        '   Neustart die gemeinsame Zeitleiste sichern. Drei erfolgreiche Läufe mit demselben\n'
+        '   ZIP dokumentieren. Host-Autosave in RE2 laden und den erwarteten Fortschritt prüfen.\n'
+        '   Private Gastspielstände per SHA-256 mit der Sicherung vor dem Lauf vergleichen.\n'
+        'Zusatztest in einem eigenen Durchlauf: Nur der Gast bestätigt in Truck und Auto\n'
+        '   Überspringen. Beide prüfen fortgesetztes Bild und Ton, Menü und Steuerung.\n'
+        '   An der Tankstelle Rollen tauschen beim Beobachten: fünf Sekunden stehen, gehen,\n'
+        '   laufen, anhalten und zielen. Outfit, Kopf, VP70 und Taschenlampe vergleichen.\n'
+        '   Nach Phase C für den separaten Host-Skip-Test bei geschlossenem RE2 auf beiden PCs in\n'
+        '   reframework/data/re2_coop_host_skip_config.json {"schema":1,"enabled":true} speichern.\n'
+        '   Neu starten. Nur der Host wählt in Trucker-Intro und Autofahrt nativ Überspringen.\n'
+        '   Auf beiden PCs Bild, Ton und Steuerung prüfen. Zum Rückwechsel Testdatei entfernen.\n'
+        '   Räumlicher Spielerton ist weiterhin offen.\n'
+        'Native-Integrationsstand dieses Kandidaten:\n'
+        'Native Motion-Bank-Varianten werden erhalten und Clips vor dem Wechsel geprüft.\n'
+        'Lichtaktivierung ist korrigiert; der tatsächliche Partnerlichtkegel braucht eine Spielprüfung.\n'
+        'Der neue Gegnerkanal überträgt nur Beobachtungen. Er wendet keine KI, Position,\n'
+        'Animation oder HP an. Gemeinsame Gegner, Storyfreigaben vor dem Auslöser,\n'
+        'native Waffenaktionen und räumliches Audio sind noch nicht vollständig integriert.\n'
+        'Ein unabhängiger vollständiger nativer Partnercontroller ist noch nicht nachgewiesen.\n'
+        'Dieser Build erprobt den gemeinsamen Neustart. Das gemeinsame Fortsetzen eines\n'
+        'vorhandenen lokalen Host-Spielstands ist noch offen.\n'
+        'Gemeinsames Protokoll beim Host: reframework/data/re2_coop_logs/<Sitzungs-ID>/timeline.jsonl.\n'
+        'Bei einer Abweichung Szene, Uhrzeit, Rolle sowie Bild und Ton auf beiden PCs festhalten.\n'
+        'Die Zwei-PC-Abnahme dieses Builds steht aus.\n\n'
         f'Quellcommit: {source["source_commit"]}\n'
     ).encode('utf-8-sig')
     output.parent.mkdir(parents=True, exist_ok=True)

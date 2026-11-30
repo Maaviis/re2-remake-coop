@@ -98,8 +98,10 @@ function M.read_release()
     local protected_inventory = guard.runtime_protection == true and token(namespace, 32)
         and type(release) == 'table' and token(release.id, 32) and release.snapshot_epoch == scope.snapshot_epoch
         and guard.campaign_mount_ready == namespace
-    return {equipment_namespace = protected_inventory and namespace or nil,
-        release_id = protected_inventory and release.id or nil,
+    local local_inventory = guard.protection.local_role == scope.role and token(guard.protection.run_id, 32)
+        and type(release) == 'table' and token(release.id, 32) and release.snapshot_epoch == scope.snapshot_epoch
+    return {equipment_namespace = local_inventory and guard.protection.run_id or protected_inventory and namespace or nil,
+        release_id = (protected_inventory or local_inventory) and release.id or nil,
         request_id = id, session_id = scope.session_id, attempt_id = scope.attempt_id,
         game_pid = scope.game_pid, role = scope.role, revision = scope.revision, snapshot_epoch = scope.snapshot_epoch,
         player_address = player, scene_address = scene, scenario = scope.scenario}
@@ -109,6 +111,21 @@ function M.peer_matches(scope)
     local peer = read_document('re2_coop_native_peer.json', 1024, peer_cache)
     return peer ~= nil and fresh(peer.at, 2) and peer.game_pid == scope.game_pid and peer.role == scope.role
         and peer.revision == scope.revision and peer.snapshot_epoch == scope.snapshot_epoch
+end
+
+-- RE2 can open the intro's native pause menu before it creates the local
+-- player. The already admitted local start owns that menu until its role is
+-- retired. A pose or a remote receipt cannot confer that ownership.
+function M.owns_guest_start(guard, loader, request_id, prepared)
+    if not guard.local_mode then return nil end
+    local binding = guard.local_binding
+    local scope = prepared and prepared.new_game and prepared.scope
+    return guard.active == true and binding ~= nil and binding.local_role == 'G'
+        and scope ~= nil and scope.role == 'G' and scope.game_pid == binding.game_pid
+        and scope.session_id == binding.session_id and scope.membership ~= nil
+        and scope.membership.revision == binding.revision
+        and token(request_id,32) and loader.request_id == request_id
+        and (loader.phase == 'loading' or loader.phase == 'scene_loaded')
 end
 
 function M.scene_address()

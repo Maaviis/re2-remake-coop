@@ -4,7 +4,7 @@ Steam-Koop für die Kampagne von **Resident Evil 2 Remake**. Zwei Spieler starte
 
 **Status · Koop-Prototyp in Entwicklung**
 
-Einzeltests in RE2 erreichen die Kampagne. Die durchgehende Abnahme mit zwei echten RE2-Instanzen und zwei Steam-Konten steht aus.
+Im Zwei-PC-Test mit Build `b3ac2eb` startete die Kampagne, danach blieben beide Spieler beim Szenenwechsel hängen. Der aktuelle Testkandidat überlässt die Zwischensequenzen RE2. Trucker-Intro, Autofahrt und Ladeneingang vollständig ansehen und danach die unabhängige Steuerung prüfen. [Abnahme auf zwei PCs](docs/testing/TWO_PC_REGRESSION.md)
 
 [Projekt-Score](#projekt-score) · [Aktueller Stand](#aktueller-stand) · [Testbuild starten](#testbuild-starten) · [Mitwirken](#mitwirken)
 
@@ -25,7 +25,7 @@ Der Score schätzt den Entwicklungsfortschritt auf dem Weg zu einer vollständig
 | Steam-Lobby und Verbindung | 20 % | **80 / 100** | Steam-Direktstart, private Lobbys, Einladungen und Bereitschaft sind umgesetzt. Fokuswechsel und Wiederbeitritt brauchen die Abnahme eines durchgehenden Ablaufs. |
 | Kampagnenstart und Speichern | 20 % | **65 / 100** | Der geschützte Start ohne alten Szenario-Spielstand hat einen Einzelpfad in RE2. Gemeinsame Freigabe sowie Speichern, Fortsetzen und Wiederbeitritt sind die offenen Integrationspunkte. |
 | Spielfiguren und Animationen | 25 % | **35 / 100** | Position, Ausrichtung und Animationsdaten haben einen Transportpfad. Claire wurde im Solotest als Vorschau mit laufendem Standclip beobachtet. Unabhängige Gaststeuerung und sichtbare Laufanimationen in beiden Richtungen stehen aus. |
-| Zwischensequenzen | 10 % | **70 / 100** | Start nach Ankunft beider Spieler und gemeinsames Überspringen sind implementiert. Drei frühe Szenen wurden in RE2 mit simuliertem Gast beobachtet. Weitere Szenen und die Zwei-PC-Prüfung fehlen. |
+| Zwischensequenzen | 10 % | **70 / 100** | Historische Bewertung des experimentellen Szenenstarts und Skips. Im aktuellen Vergleichspaket ist diese Steuerung deaktiviert. Drei frühe Szenen wurden in RE2 mit simuliertem Gast beobachtet. Weitere Szenen und die Zwei-PC-Prüfung fehlen. |
 | Welt, Kampf und Inventar | 15 % | **30 / 100** | Es gibt Code und gezielte Prüfungen für Gegner-HP, Treffer und Zustandsbeobachtung. Ein konsistenter gemeinsamer Weltzustand über eine Kampagne hinweg steht aus. |
 | Windows-Build und Diagnostik | 10 % | **80 / 100** | CI baut beide nativen Plugins und das Steam-ZIP. Der Build enthält die Bridge und ihre Python-Laufzeit. Der Testablauf nutzt isolierte Profile und protokolliert fehlende Spielstands- oder Freigabebelege. |
 
@@ -46,9 +46,9 @@ Die E3-Nachweise stammen aus den Testbuilds des [Zwischensequenzen-PRs](https://
 1. Öffnet einen erfolgreichen [Windows-Build von `main`](https://github.com/Maaviis/re2-remake-coop/actions/workflows/protocol-tests.yml?query=branch%3Amain). Ladet das Artefakt `re2-koop-steam-…` und verwendet auf beiden PCs dasselbe enthaltene ZIP. Vergleicht die SHA-256 mit der beiliegenden Prüfsumme.
 2. Verwendet Windows x64, die Steam-Version von RE2 mit dem getesteten Build **11636119** und ein installiertes [REFramework](https://github.com/praydog/REFramework) für **TDB 70**. Sichert vorhandene Moddateien bei geschlossenem Spiel. Kopiert `reframework` und `re2-coop` aus dem ZIP neben `re2.exe`.
 3. Verwendet pro PC ein isoliertes Testprofil mit echten, von RE2 angelegten Systemdaten. Sichert die privaten Spielstände vor dem Test und deaktiviert Steam Cloud für RE2 auf beiden PCs. Für **Neues Spiel** braucht ihr keinen alten Szenario-Spielstand.
-4. Klickt in Steam auf **Spielen** und öffnet **Multiplayer**. Der Host erstellt eine private Lobby und lädt den Gast ein. Der Host klickt auf **Neues Spiel** und wählt Szenario und Schwierigkeit. Der Gast bleibt im Titelmenü, während sein Spiel den lokalen Koop-Ordner automatisch vorbereitet. Sobald beide bereit sind, klickt der Host auf **Spiel starten**.
+4. Klickt in Steam auf **Spielen** und öffnet **Multiplayer**. Der Host erstellt eine private Lobby und lädt den Gast ein. Der Host klickt auf **Neues Spiel** und wählt Szenario und Schwierigkeit. Der Gast bleibt im Titelmenü. Der Host nutzt den lokalen RE2-Spielstand. Sobald beide bereit sind, klickt der Host auf **Spiel starten**.
 
-**Allein testen:** Die private Host-Lobby leer lassen und nach der Vorbereitung **Solotest starten (Leon A, Normal)** wählen. F2 meldet die Ankunft des simulierten Gasts. Im freien Spiel schaltet F5 die Figurenvorschau ein. Die vollständige Tastenbelegung steht in `ZUERST_LESEN.txt` im ZIP.
+**Allein testen:** Die private Host-Lobby leer lassen und nach der Vorbereitung **Solotest starten (Leon A, Normal)** wählen. Im freien Spiel schaltet F5 die Figurenvorschau ein. Der Solotest liefert keinen zweiten nativen Spielablauf.
 
 Die [technische Dokumentation](docs/README.md) bündelt Anleitungen zu Lobby, Kampagne, Speicherständen und Engine-Beobachtern.
 

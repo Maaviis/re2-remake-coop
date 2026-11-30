@@ -22,9 +22,57 @@ class StaleObservation(ValueError):
     """The observer file predates the current observation window."""
 
 
-def valid_motion(motion):
-    if not isinstance(motion, dict) or set(motion) != {"bank", "id", "name", "frame", "end_frame"}:
+def valid_head_rotation(value):
+    return (isinstance(value, list) and len(value) == 4
+            and all(type(n) in (int, float) and -1.001 <= n <= 1.001 for n in value)
+            and 0.98 <= sum(n*n for n in value) <= 1.02)
+
+
+def valid_body_model(value):
+    return isinstance(value, str) and re.fullmatch(r"pl[01]0[0-9]{2}", value) is not None
+
+
+def valid_held_equipment(value):
+    if not isinstance(value, dict) or not value or value.keys() - {"weapon", "flashlight"}:
         return False
+    for slot, part in value.items():
+        fields = {"joint", "p", "q", "s"}
+        if slot == "flashlight":
+            fields.add("lit")
+        if not isinstance(part, dict) or set(part) != fields:
+            return False
+        joint = part["joint"]
+        if not isinstance(joint, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,48}", joint):
+            return False
+        if slot == "flashlight" and (joint != "l_weapon" or type(part["lit"]) is not bool):
+            return False
+        if not valid_head_rotation(part["q"]):
+            return False
+        for field, lower, upper in (("p", -2, 2), ("s", 0.05, 4)):
+            vector = part[field]
+            if not isinstance(vector, list) or len(vector) != 3 or any(
+                    type(n) not in (int, float) or not lower <= n <= upper for n in vector):
+                return False
+    return True
+
+
+def valid_motion_list(value):
+    return (isinstance(value, str) and len(value) <= 240
+            and re.fullmatch(r"sectionroot/animation/player/(?:pl00|pl10|common)/"
+                             r"(?:[a-z0-9_]+/)*[a-z0-9_]+\.motlist", value) is not None)
+
+
+def valid_motion(motion):
+    required = {"bank", "id", "name", "frame", "end_frame"}
+    if not isinstance(motion, dict) or set(motion) not in (
+            required, required | {"bank_type"}, required | {"bank_type", "list"}):
+        return False
+    if "list" in motion and not valid_motion_list(motion["list"]):
+        return False
+    if "bank_type" in motion:
+        bank_type = motion["bank_type"]
+        if type(bank_type) is not int or not 0 <= bank_type <= 0xffffffff:
+            return False
     if any(type(motion[key]) is not int or not 0 <= motion[key] <= MAX_SAFE_INTEGER
            for key in ("bank", "id")):
         return False
@@ -82,6 +130,12 @@ def read_sample(path, *, require_fresh=False):
     if "campaign_area" in sample and ("campaign_attempt_id" not in sample
                                       or not valid_campaign_area(sample["campaign_area"])):
         raise ValueError("invalid campaign area in observer sample")
+    if "head_rotation" in sample and ("campaign_area" not in sample or not valid_head_rotation(sample["head_rotation"])):
+        raise ValueError("invalid observed head rotation")
+    if "body_model" in sample and ("campaign_area" not in sample or not valid_body_model(sample["body_model"])):
+        raise ValueError("invalid observed body model")
+    if "equipment" in sample and ("campaign_area" not in sample or not valid_held_equipment(sample["equipment"])):
+        raise ValueError("invalid observed held equipment")
     if sample.get("available") is False:
         if sample.get("position") is not None or sample.get("rotation") is not None:
             raise ValueError("unavailable observer sample contains a pose")
@@ -113,6 +167,12 @@ def player_proposal(player_id, sample):
         proposal["value"]["motion"] = sample["motion"]
     if "campaign_attempt_id" in sample:
         proposal["value"]["campaign_attempt_id"] = sample["campaign_attempt_id"]
+    if "head_rotation" in sample and "campaign_area" in sample:
+        proposal["value"]["head_rotation"] = sample["head_rotation"]
+    if "body_model" in sample and "campaign_area" in sample:
+        proposal["value"]["body_model"] = sample["body_model"]
+    if "equipment" in sample and "campaign_area" in sample:
+        proposal["value"]["equipment"] = sample["equipment"]
     if "campaign_area" in sample:
         proposal["value"]["campaign_area"] = sample["campaign_area"]
     return proposal

@@ -128,6 +128,28 @@ class SteamPoseTests(unittest.TestCase):
         return {**make_proposal(player_id, position_sample),
                 "session_id": self.guest.replica.session_id}
 
+    def test_motion_list_survives_both_steam_roles_and_rejects_untrusted_paths(self):
+        from guest_pose import _pose
+        from protocol import v1
+
+        motion = {"bank": 1000, "id": 230, "name": "jog", "frame": 30, "end_frame": 80,
+                  "bank_type": 4, "list": "sectionroot/animation/player/pl10/motion/test_guest_run.motlist"}
+        scoped = {**sample(1, [1, 2, 3]), "motion": motion,
+                  "campaign_attempt_id": "a" * 32}
+        def wire(message):
+            return v1.decode(v1.encode(message, steam_pose=True), steam_pose=True)
+        local = self.host.local(scoped, now=100)
+        self.assertIsNotNone(local)
+        self.assertTrue(self.guest.receive(wire(local)))
+        event = self.host.receive(wire(self.guest_proposal(scoped)), now=100)
+        self.assertTrue(self.guest.receive(wire(event)))
+        for player in ("leon", "claire"):
+            self.assertEqual(_pose(self.guest.replica.state["players"][player])["motion"], motion)
+        for invalid in ({**motion, "list": "../jog.motlist"},
+                        {key: value for key, value in motion.items() if key != "bank_type"}):
+            proposal = self.guest_proposal({**scoped, "sequence": 2, "motion": invalid})
+            self.assertIsNone(self.host.receive(wire(proposal), now=100))
+
     def test_both_directions_and_sequence(self):
         applied = self.host.local(sample(1, [1, 2, 3]), now=100)
         self.assertTrue(self.guest.receive(applied))
@@ -136,6 +158,68 @@ class SteamPoseTests(unittest.TestCase):
         self.assertEqual(self.guest.replica.snapshot(), self.host.state.snapshot())
         self.assertEqual(self.host.state.state["players"]["leon"]["position"], [1, 2, 3])
         self.assertEqual(self.host.state.state["players"]["claire"]["position"], [4, 5, 6])
+
+    def test_head_rotation_survives_wire_in_both_roles_and_clears_on_expiry(self):
+        from guest_pose import _pose
+        from protocol import v1
+
+        scoped = {**sample(1, [1, 2, 3]), "campaign_attempt_id": "a" * 32,
+                  "campaign_area": {"scenario": 1, "map": 112, "area": 5}, "head_rotation": [0, .6, 0, .8]}
+        def wire(message):
+            return v1.decode(v1.encode(message, steam_pose=True), steam_pose=True)
+        self.assertTrue(self.guest.receive(wire(self.host.local(scoped, now=100))))
+        remote = {**scoped, "head_rotation": [0, -.6, 0, .8]}
+        event = self.host.receive(wire(self.guest_proposal(remote)), now=100)
+        self.assertTrue(self.guest.receive(wire(event)))
+        for player, expected in (("leon", [0, .6, 0, .8]), ("claire", [0, -.6, 0, .8])):
+            self.assertEqual(_pose(self.guest.replica.state["players"][player])["head_rotation"], expected)
+        for invalid in ([0, 0, 0, 2], [0, False, 0, 1], [0, 0, 0, 0]):
+            proposal = self.guest_proposal({**remote, "sequence": 2, "head_rotation": invalid})
+            self.assertIsNone(self.host.receive(wire(proposal), now=100))
+        unscoped = dict(remote, sequence=2)
+        unscoped.pop("campaign_area")
+        unscoped_proposal = self.guest_proposal(unscoped)
+        self.assertNotIn("head_rotation", unscoped_proposal["value"])
+        unscoped_proposal["value"]["head_rotation"] = [0, 0, 0, 1]
+        self.assertIsNone(self.host.receive(wire(unscoped_proposal), now=100))
+        absent = {**sample(2, None), "rotation": None, "head_rotation": [0, 0, 0, 1]}
+        absent_proposal = self.guest_proposal(absent)
+        absent_proposal["value"]["head_rotation"] = [0, 0, 0, 1]
+        self.assertIsNone(self.host.receive(wire(absent_proposal), now=100))
+        with patch("steam_pose_bridge.time.monotonic", return_value=float("inf")):
+            expired = self.host.expire_poses()
+        for event in expired:
+            self.assertTrue(self.guest.receive(wire(event)))
+        self.assertEqual(len(expired), 2)
+        for player in ("leon", "claire"):
+            self.assertNotIn("head_rotation", self.guest.replica.state["players"][player])
+
+    def test_two_armed_players_fit_in_the_existing_steam_snapshot_and_holster_independently(self):
+        from guest_pose import _pose
+        from protocol import v1
+        from steam_pose_bridge import _encode
+
+        attachment = dict(joint="r_weapon", p=[-.12345, .23456, -1.34567],
+                          q=[.5, -.5, .5, -.5], s=[1.23456, 2.34567, .45678])
+        gear = {"weapon": attachment, "flashlight": dict(attachment, joint="l_weapon", lit=True)}
+        scoped = dict(sample(1, [1, 2, 3]), campaign_attempt_id="a"*32,
+                      campaign_area=dict(scenario=0, map=174, area=5), body_model="pl0002",
+                      head_rotation=[0, .6, 0, .8], equipment=gear,
+                      motion=dict(bank=1000, id=160, name="x"*128, frame=21.12345, end_frame=60))
+        def wire(message):
+            return v1.decode(_encode(message), steam_pose=True)
+        self.assertTrue(self.guest.receive(wire(self.host.local(scoped, now=100))))
+        self.assertTrue(self.guest.receive(wire(self.host.receive(wire(self.guest_proposal(scoped)), now=100))))
+        for player in ("leon", "claire"):
+            self.assertEqual(_pose(self.guest.replica.state["players"][player])["equipment"], gear)
+        scoped.pop("equipment")
+        scoped["sequence"] += 1
+        self.assertTrue(self.guest.receive(wire(self.host.receive(wire(self.guest_proposal(scoped)), now=100))))
+        self.assertNotIn("equipment", _pose(self.guest.replica.state["players"]["claire"]))
+        self.assertEqual(_pose(self.guest.replica.state["players"]["leon"])["equipment"], gear)
+        self.host.reset_link()
+        for player in ("leon", "claire"):
+            self.assertNotIn("equipment", self.host.state.state["players"][player])
 
     def test_campaign_pose_tag_survives_both_directions_but_never_absence(self):
         from guest_pose import _pose

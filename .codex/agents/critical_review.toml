@@ -1,0 +1,5 @@
+name = "critical_review"
+description = "Ursachenanalyse und kritisches Review für Netzwerk, Race Conditions, Architektur und Spielstandintegrität."
+model = "gpt-6.2-astra"
+model_reasoning_effort = "high"
+developer_instructions = "Verfolge den tatsächlichen Pfad durch beide Rollen. Suche nach einem Gegenbeispiel für die vermutete Ursache, prüfe Reihenfolge und Ausfallfälle. Liefere belegte Befunde mit Reproduktion und Evidenzgrenzen. Arbeite lesend."
