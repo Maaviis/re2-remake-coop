@@ -1,5 +1,19 @@
 # Arbeitsplan: RE2 Remake Koop
 
+## Präzisierter nativer Validierungspunkt (30. November)
+
+Die passive Vorprüfung aus #190 beobachtet zuletzt den numerischen Titelzustand
+1 bei noch geschlossenen Menüs. Die separate TDB-70-Metadatenquelle benennt ihn
+als `INITIALIZE`; die Ursache des Wartens ist offen. Der nächste echte Lauf muss
+zuerst den regulären Titeleinstieg des Testaufbaus bestätigen. Native Setter,
+Titel-/Pending-Ausnahmen und zusätzliche Ladefreigaben sind keine Abkürzung.
+
+Die optionale Zustandsanzeige ist für Tabellen und Userdata E2-geprüft. Ein neuer
+Spielstart allein für den zusätzlichen Enumtext ist nicht erforderlich. Der
+gemeinsame Continue-Vertrag bleibt bei Sasha; es folgt keine Inventararbeit vor
+dem bestätigten Checkpointablauf.
+[Aktueller E3-Befund](../../validation/native-title-state-e3-2026-11-30.json).
+
 ## Nächster MVC-Fortsetzen-Schritt (29. November, Draft #190)
 
 Maaviis/Codex verantwortet weiterhin Speichern/Fortsetzen. Sasha (@bySenom)

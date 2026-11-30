@@ -162,6 +162,14 @@ Der erste noch fehlende Übergang ist das tatsächlich geöffnete native Titelme
 Katalogerneuerungs- oder Ladeaufruf. Die Ursache dieses Zustands ist nicht bestimmt.
 Der echte Katalogvergleich sowie Gastbereitstellung und E4 bleiben offen.
 
+Der [zusätzliche passive E3-Lauf vom 30. November](../../validation/native-title-state-e3-2026-11-30.json)
+beobachtet als letzten numerischen Titelzustand 1. Seine Zuordnung zu
+`INITIALIZE` stammt aus einer getrennten älteren TDB-70-Aufzeichnung; der native
+Lauf exportierte noch keinen Namen. Zwei Leseabschlüsse, null ausstehende Tickets,
+kein im Guard abgefangener SDK-Schreibaufruf und geprüfte Rücksicherung ersetzen
+keinen Ursachen- oder Katalognachweis. Die Vorprüfung endet weiterhin vor jeder
+Katalogerneuerung, solange das normale Titelmenü nicht geöffnet ist.
+
 Den privaten Supervisor und Audiowächter bearbeitete `gpt-6.1-sol/medium`;
 `gpt-6.2-sol/high` prüfte Rücksicherung, Prozesslebensdauer, Frische und Aussagekraft
 unabhängig. Acht temporäre Fehlerfallgruppen und die lesende vollständige

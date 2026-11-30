@@ -1,5 +1,28 @@
 # Anforderungsaudit für RE2 Remake Koop
 
+## Native Titelinitialisierung vor dem Katalogtest (30. November, Draft #190)
+
+Der zusätzliche rein lesende Titelgetter ist mit Diagnosecode `4f51758` in
+echtem RE2 geprüft. Das letzte native Tupel meldet `title_state.value=1`,
+`in_title=true`, SaveState 1 und geschlossene Titel-/Hauptmenüs. Eine getrennte
+ältere TDB-70-Aufzeichnung benennt Wert 1 als `INITIALIZE`; der aktuelle native
+Bericht lieferte noch keinen Enumtext. Das beschreibt den Zustand und belegt
+keine Ursache für die unvollständige Initialisierung.
+
+Der Lauf endete am bestehenden `probe_preflight_timeout`: kein Katalogerneuerungs-,
+Lade- oder Menüaufruf durch den Treiber. Zwei native Leseabschlüsse sind erfolgreich,
+keine Tickets offen, keine SDK-Schreibverweigerung im Guard. Originalprofil samt
+Identitäten/Bestand/Bytes und Steam-Cache sind stabil rückgesichert; 1-%-Audio
+ist mit Exitcode 0 bestätigt. Die reguläre Titelvorprüfung bleibt erforderlich.
+
+`b80762d` korrigiert zusätzlich die optionale Enum-Auswertung für indexierbares
+Userdata. Der entsprechende E2-Fall scheitert am vorherigen Tabellenfilter und
+besteht mit dem Fix; alle 39 Lua-Testdateien bestehen. Für diesen optionalen
+Text wurde kein weiterer Spielstart ausgeführt.
+[E3-Bericht mit getrennten E1-/E2-Aussagen](../../validation/native-title-state-e3-2026-11-30.json).
+Gemeinsames Fortsetzen, Gastbereitstellung, Abbrucherhalt und E4 bleiben offen;
+der Project-Score bleibt 57/100.
+
 ## Abgegrenzte MVC-Fortsetzen-Diagnose (29. November, Draft #190)
 
 Die weitere Fortsetzen-Arbeit richtet sich nach dem lokalen MVC-Hostsave aus
