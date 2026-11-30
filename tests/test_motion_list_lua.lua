@@ -35,7 +35,25 @@ local function fixture()
         assert(index==1000 and kind==-0x7ffffffc and id==160)
         info.name=f.clip_name or 'claire_run';return not f.lookup_miss
     end)
-    f.owned=object(20,function(_,name,index,value)
+    f.owned=object(20,function(_,name,index,value,id,info)
+        if name=='getActiveMotionBankCount' then return #(f.active_ids or {}) end
+        if name=='getActiveMotionBank(System.UInt32)' then
+            local bank_id=f.active_ids[index+1]
+            return object(800+index,function(_,getter)
+                if getter=='get_BankID' then return bank_id end
+                if getter=='get_BankType' then return f.selected.bank_type end
+                assert(getter=='get_TargetMotionList')
+                return {call=function() return path:gsub('test_guest_run','competing') end}
+            end)
+        end
+        if name=='getMotionInfo(System.UInt32, System.Int32, System.UInt32, via.motion.MotionInfo)' then
+            assert(info and math.type(id)=='integer' and value==-0x7ffffffc)
+            f.alias_queries=(f.alias_queries or 0)+1
+            if f.lookup_error then error('native failure') end
+            if f.nil_result then return nil end
+            if f.lookup_result~=nil then return f.lookup_result end
+            return index==f.hidden_bank
+        end
         if name=='getDynamicMotionBankCount' then return f.count end
         if name=='getDynamicMotionBank(System.Int32)' then
             if index<0 or index>=f.count then
@@ -111,6 +129,79 @@ local function fixture()
 end
 
 local f=fixture()
+do
+    local x=fixture()
+    x.active_ids={1000,0x70000000};x.hidden_bank=0x70000001
+    local loader=x.api.new_list_loader(x.owned,x.source,'pl1000')
+    local function motion(id,list)
+        return {bank=1000,bank_type=x.selected.bank_type,id=id,list=list or path,name='native_clip_'..id}
+    end
+    local a,b=motion(160),motion(161)
+    assert(loader:load(a) and x.slots[0].BankID>0x70000001,'colliding list imported on occupied bank')
+    local alias=x.slots[0].BankID
+    assert(loader:pending(a) and not loader:pending(b) and loader:finish(a,true))
+    assert(loader:load(b) and x.slots[1].BankID~=alias and loader:finish(b,true))
+    assert(loader:load(a) and x.count==2,'return to old verified alias allocated another slot')
+    local changed=motion(160,path:gsub('test_guest_run','other_list'))
+    assert(loader:load(changed) and x.slots[2].BankID~=alias and loader:finish(changed,false))
+    assert(x.count==2 and loader:load(a) and x.source_writes==0)
+    for _,v in ipairs({1,'false',true}) do
+        x.lookup_result=v
+        assert(not loader:load(motion(170+#tostring(v))) and x.count==2)
+    end
+    x.lookup_result=nil;x.lookup_error=true
+    assert(not loader:load(motion(180)) and x.count==2 and x.resource_calls==3)
+    x.lookup_error=false;x.nil_result=true
+    assert(not loader:load(motion(181)) and x.count==2)
+    local attempted=x.alias_queries
+    assert(not loader:load(motion(181)) and x.alias_queries==attempted)
+end
+do
+    local x=fixture();x.active_ids={1000}
+    local loader=x.api.new_list_loader(x.owned,x.source,'pl1000')
+    x.lookup_error=true
+    assert(not loader:load(x.selected))
+    x.lookup_error=false
+    for id=1,7 do
+        x.selected.id=id
+        assert(loader:load(x.selected) and loader:finish(x.selected,true))
+    end
+    x.selected.id=8
+    local loaded,_,why=loader:load(x.selected)
+    assert(not loaded and why~='alias_cache_full' and x.resource_calls==7,
+        'failed alias proof gained a new import budget')
+end
+do
+    local x=fixture()
+    local loader=x.api.new_list_loader(x.owned,x.source,'pl1000')
+    local normal={bank=800,id=160,bank_type=x.selected.bank_type,list=path}
+    assert(loader:load(normal) and loader:finish(normal,true))
+    x.active_ids={1000}
+    for id=1,7 do
+        x.selected.id=id
+        assert(loader:load(x.selected) and loader:finish(x.selected,true))
+    end
+    x.selected.id=8
+    assert(loader:load(x.selected) and x.count==9,'mixed committed cache blocked verified rollover staging')
+    assert(loader:finish(x.selected,false) and x.count==8 and not loader:load(x.selected))
+    x.selected.id=9
+    assert(loader:load(x.selected) and x.count==9)
+    local committed,retire=loader:finish(x.selected,true)
+    assert(committed and retire=='alias_cache_verified' and x.source_writes==0)
+end
+for _,lag in ipairs({'active','lookup','unknown'}) do
+    local x=fixture();x.active_ids={1000}
+    local loader=x.api.new_list_loader(x.owned,x.source,'pl1000')
+    assert(loader:load(x.selected))
+    local alias=x.slots[0].BankID
+    if lag=='active' then x.active_ids[2]=alias
+    elseif lag=='lookup' then x.hidden_bank=alias
+    else x.nil_result=true end
+    assert(not loader:finish(x.selected,false) and x.count==0 and loader:reserved(alias)
+        and loader:unsafe(),'stale native alias was released after slot rollback: '..lag)
+    x.selected.bank=alias;x.selected.list=nil
+    assert(not loader:load(x.selected) and x.resource_calls==1 and x.source_writes==0)
+end
 do
     local high=fixture()
     local existing0,existing1=high.seed_bank(0,1000),high.seed_bank(1,-4)

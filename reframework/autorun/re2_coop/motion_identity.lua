@@ -157,6 +157,11 @@ function M.new_list_loader(owned,source,character)
     local get_list=checked(dynamic,'get_MotionList',holder_type)
     local set_list=checked(dynamic,'set_MotionList','System.Void',holder_type)
     local resource_path=checked('via.ResourceHolder','get_ResourcePath','System.String')
+    local active_count=checked(motion,'getActiveMotionBankCount','System.UInt32')
+    local active_at=checked(motion,'getActiveMotionBank(System.UInt32)','via.motion.MotionBank','System.UInt32')
+    local active_id=checked('via.motion.MotionBank','get_BankID','System.UInt32')
+    local active_type=checked('via.motion.MotionBank','get_BankType','System.UInt32')
+    local active_list=checked('via.motion.MotionBank','get_TargetMotionList','via.motion.MotionListBaseResourceHolder')
     local properties={{'OverwriteBankID','System.Boolean'},{'BankID','System.UInt32'},
         {'OverwriteBankType','System.Boolean'},{'BankType','System.UInt32'},
         {'Priority','System.Int32'}} -- TDB70 Order aliases Priority; the array slot is set separately.
@@ -167,11 +172,70 @@ function M.new_list_loader(owned,source,character)
     end
     local attempted,committed,entries,attempt_count={},{},{},0
     local pending,disabled
+    local rollover_attempts=0
+    local aliases,lookup={}
     local self={}
 
     local function bank_key(selected)
         if type(selected)=='table' and uint(selected.bank) and uint(selected.bank_type) then
             return selected.bank..':'..selected.bank_type
+        end
+    end
+
+    local function clip_key(selected)
+        return selected.list..':'..bank_key(selected)..':'..selected.id
+    end
+
+    function self:alias_for(selected)
+        if selected.list and uint(selected.id) and bank_key(selected) then
+            local entry=aliases[clip_key(selected)]
+            return entry and entry.alias
+        end
+    end
+
+    function self:reserved(bank)
+        for _,entry in pairs(aliases) do
+            if entry.alias==bank then return true end
+        end
+        return false
+    end
+
+    local function inspect_banks(selected)
+        local size=active_count:call(owned)
+        if not uint(size) or size>64 then return end
+        local occupied,collision={},false
+        for index=0,size-1 do
+            local bank=active_at:call(owned,index)
+            if not bank then return end
+            local id=active_id:call(bank)
+            if not uint(id) then return end
+            occupied[id]=true
+            if id==selected.bank and active_type:call(bank)==selected.bank_type then
+                local holder=active_list:call(bank)
+                local path=holder and canonical_list(resource_path:call(holder))
+                if path and path~=selected.list then collision=true end
+            end
+        end
+        if active_count:call(owned)==size then return occupied,collision,size end
+    end
+
+    -- An alias belongs to one proved clip. The engine can resolve a direct clip
+    -- outside its active banks, so only an explicit false before attachment
+    -- proves absence for this exact ID, type and clip on this owned Motion.
+    local function typed_alias_lookup(id,bank_type,clip)
+        lookup=lookup or M.new_lookup()
+        local kind=bank_type
+        if kind>0x7fffffff then kind=kind-0x100000000 end
+        return lookup.typed:call(owned,id,kind,clip,lookup.info)
+    end
+
+    local function free_alias(occupied,selected)
+        for candidate=0x70000000,0x7000003f do
+            if candidate~=selected.bank and not occupied[candidate] and not self:reserved(candidate) then
+                local found=typed_alias_lookup(candidate,selected.bank_type,selected.id)
+                if found==false then return candidate end
+                if found~=true then return end
+            end
         end
     end
 
@@ -208,7 +272,15 @@ function M.new_list_loader(owned,source,character)
 
     local function undo(entry,partial)
         local ok,restored=pcall(rollback,entry,partial)
+        if ok and restored and entry.alias then
+            ok,restored=pcall(function()
+                local occupied=inspect_banks({})
+                return occupied~=nil and not occupied[entry.alias]
+                    and typed_alias_lookup(entry.alias,entry.bank_type,entry.id)==false
+            end)
+        end
         if ok and restored then
+            if entry.alias then aliases[entry.key]=nil end
             pending=nil
             return true
         end
@@ -218,7 +290,8 @@ function M.new_list_loader(owned,source,character)
     end
 
     function self:pending(selected)
-        return pending~=nil and pending.key==bank_key(selected) and pending.path==selected.list
+        return pending~=nil and pending.source_key==bank_key(selected) and pending.path==selected.list
+            and (not pending.alias or pending.id==selected.id)
     end
 
     function self:unsafe()
@@ -233,13 +306,18 @@ function M.new_list_loader(owned,source,character)
             disabled=true
             return false
         end
+        if pending.rollover then
+            -- The caller has confirmed the resource and played node. This ninth
+            -- slot remains provisional until the old owned avatar is destroyed.
+            return true,'alias_cache_verified'
+        end
         committed[pending.key]=pending
         entries[#entries+1]=pending
         pending=nil
         return true
     end
 
-    local function new_bank(selected,size)
+    local function new_bank(selected,size,alias)
         local max_priority=0
         for index=0,size-1 do
             local bank=get:call(owned,index)
@@ -261,7 +339,7 @@ function M.new_list_loader(owned,source,character)
         local stored=get_list:call(bank)
         if not stored or canonical_list(resource_path:call(holder))~=selected.list
             or canonical_list(resource_path:call(stored))~=selected.list then return nil end
-        local values={true,selected.bank,true,selected.bank_type,max_priority+1}
+        local values={true,alias or selected.bank,true,selected.bank_type,max_priority+1}
         for index,property in ipairs(accessors) do
             property.set:call(bank,values[index])
         end
@@ -289,6 +367,17 @@ function M.new_list_loader(owned,source,character)
         return size
     end
 
+    function self:owns_aliases()
+        if disabled then return false end
+        if not next(aliases) then return true end
+        local ok,owned_slots=pcall(function()
+            if pending then return slot_attached(pending) end
+            return read_owned_size()~=nil
+        end)
+        if not ok or not owned_slots then disabled=true;return false end
+        return true
+    end
+
     function self:load(selected)
         local identity=bank_key(selected)
         if disabled or not identity or not M.valid_list(selected.list) then return false end
@@ -307,16 +396,44 @@ function M.new_list_loader(owned,source,character)
             disabled=#entries>0
             return false
         end
-        if not uint(size) or size>64 then return false end
+        if not uint(size) or size>64 or self:reserved(selected.bank) then return false end
+        local mapped=self:alias_for(selected)
+        if mapped then return true,false end
         local previous=committed[identity]
-        if previous then return previous.path==selected.list,false end
-        local attempt=selected.list..':'..identity
-        if attempted[attempt] or attempt_count>=8 or size>=64 then return false end
+        if previous and previous.path==selected.list then return true,false end
+        local ok,occupied,collision,active_size=pcall(inspect_banks,selected)
+        if not ok or not occupied then return false end
+        if previous and not collision then return false end
+        local key=identity
+        if collision then
+            if not uint(selected.id) then return false end
+            key=clip_key(selected)
+        end
+        local attempt=selected.list..':'..key
+        if attempted[attempt] or size>=64 or collision and active_size>=64 then return false end
+        -- Eight successful imports may test one provisional successor at a
+        -- time. Failed successors keep the verified avatar and are never
+        -- repeated. Bound distinct rollover trials like the initial budget.
+        local rollover=attempt_count==8 and #entries==8 and collision
+        if rollover then
+            if rollover_attempts>=8 then return false end
+            rollover_attempts=rollover_attempts+1
+        else
+            if attempt_count>=8 then return false end
+            attempt_count=attempt_count+1
+        end
         attempted[attempt]=true
-        attempt_count=attempt_count+1
-        local ok,bank,holder=pcall(new_bank,selected,size)
+        local alias
+        if collision then
+            local readable
+            readable,alias=pcall(free_alias,occupied,selected)
+            if not readable or not alias then return false end
+        end
+        local ok,bank,holder=pcall(new_bank,selected,size,alias)
         if not ok or not bank then return false end
-        pending={key=identity,path=selected.list,index=size,bank=bank,holder=holder}
+        pending={key=key,source_key=identity,path=selected.list,index=size,bank=bank,holder=holder,
+            alias=alias,id=selected.id,bank_type=selected.bank_type,rollover=rollover}
+        if alias then aliases[key]=pending end
         if not pcall(attach,pending) then
             undo(pending,true)
             return false

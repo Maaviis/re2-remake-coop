@@ -683,3 +683,44 @@ Implementierung und Regression: `gpt-6.1-sol/medium`;
 unabhängiger nativer Abgleich und Review: `gpt-6.2-astra/high`;
 Runtime-Bedienung und Sichtprüfung: Koordinator. Die zusätzlichen
 Messskripte bleiben außerhalb des Verbraucherpakets.
+
+### Getrennte lokale Motion-IDs bei konkurrierenden Charakterlisten
+
+Die nächste native Beobachtung zeigte auf beiden Empfängern verschiedene
+Leon-/Claire-Ressourcen unter derselben Bank-ID `1000`, Typ `0`. Eine andere
+Priorität allein beseitigte diese Mehrdeutigkeit nicht. Die bestehende
+Ressourcenprüfung verweigerte deshalb zu Recht einen eindeutigen Nachweis.
+Ein privater, auf den tatsächlichen Idle-Clip begrenzter Versuch mit einer
+separaten lokalen Bank-ID zeigte anschließend Claire im Leon-Prozess und
+Leon im Claire-Prozess. Das ist ein Sichtnachweis für diesen isolierten
+Rendererbaustein in zwei echten Prozessen auf einem PC, kein Steam- oder
+Zwei-PC-Abnahmelauf und kein Beleg für Laufanimationen oder Kollision.
+
+Der allgemeine Kandidat übernimmt die Trennung im bestehenden Loader:
+Nur bei einer tatsächlich konkurrierenden Ressourcenliste erhält der Clip
+eine freie lokale ID. Vor dem Anhängen müssen die aktiven Banken die ID
+freigeben und die typisierte native Suche für genau Typ und Clip ausdrücklich
+`false` liefern. Quellpose und Netzwerkdaten behalten ihre ursprüngliche
+Identität. Ressourcen-, Clip-, Node- und Phasenprüfungen bleiben erhalten.
+Beim Rückbau bleibt eine ID reserviert, bis sie sowohl aus den aktiven
+Banken als auch aus der typisierten Suche verschwunden ist.
+
+Ein voller Cache darf einen weiteren Clip zunächst nur provisorisch prüfen.
+Fehlt dessen Ressource oder stimmt der Clip nicht, bleibt die bisherige
+verifizierte Figur bestehen. Erst nach vollständiger Bestätigung wird die
+eigene Figur neu aufgebaut; der vorherige Root, seine Anbauteile und die
+Ressourcenreferenzen bleiben bis zur bestätigten nativen Entfernung gehalten.
+Das gilt auch für Körperwechsel und den normalen Preview-Stopp. Bereits
+ungültige Roots erhalten keine Zeichen-, Transform- oder Destroy-Aufrufe.
+
+Der allgemeine Mapper ist automatisiert geprüft (E2). Im anschließenden
+180-Sekunden-Lauf bestätigten beide echten RE2-Prozesse die fremde Idle-Liste
+auf lokalem Alias `0x70000000`, Node-ID `160`, korrekten Namen und fortlaufende
+Frames. Dieser native Teilnachweis gehört zum allgemeinen Mapper. Die
+Spielfiguren blieben an ihren tatsächlichen Positionen; der Lauf bestätigt
+keine Sichtbarkeit im Kameraausschnitt oder Laufanimation. Beide Prozesse
+liefen auf einem PC über den privaten Diagnosekanal, ohne Steam-Lobbyfreigabe.
+Vollständige Sicht-, Geh-/Lauf- und Zwei-PC-Abnahme bleiben separat offen.
+Implementierung und kritische Rückbauanalyse:
+`gpt-6.2-astra/high`. Unabhängige Gegenproben und Lifetime-Review:
+`gpt-6.2-sol/high`. Isolierte Laufzeitversuche und Integration: Koordinator.

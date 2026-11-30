@@ -141,15 +141,21 @@ local function compatible_idle_name(selected, name)
 end
 
 local function matches_node(motion, selected, local_bank_type, native_name)
-    if not motion or motion:call("get_MotionBankID") ~= selected.bank
+    if not motion or motion:call("get_MotionBankID") ~= (selected.native_bank or selected.bank)
         or motion:call("get_MotionID") ~= selected.id then return false end
     local name = motion:call("get_MotionName")
     if selected.bank_type ~= nil then
         if name ~= native_name then return false end
+        if selected.list then return motion_identity.read_bank_type(motion)==selected.bank_type end
         if local_bank_type == -1 then return true end
         return motion_identity.read_bank_type(motion) == (local_bank_type & 0xffffffff)
     end
     return name == selected.name or compatible_idle_name(selected, name)
+end
+
+local function for_native_lookup(selected, alias)
+    if not alias then return selected end
+    return {bank=alias,bank_type=selected.bank_type,id=selected.id,name=selected.name,list=selected.list}
 end
 
 local function continuous_loop(name)
@@ -353,6 +359,16 @@ function M.new(preview, clock, before_preview_clear)
     local self = {}
     local state, retry_at, retry_reason
     local rejected_body, rejected_run
+    local retiring_state,rebuild_run,rebuild_sequence
+
+    local function native_valid(object)
+        if not object then return false end
+        local managed=sdk.is_managed_object(object)
+        if managed==false then return false end
+        if managed~=true then return nil end
+        local ok,valid=pcall(object.call,object,'get_Valid')
+        if ok and type(valid)=='boolean' then return valid end
+    end
 
     local function draw_object(object, enabled)
         if object:call("get_DrawSelf") == enabled then return end
@@ -367,43 +383,72 @@ function M.new(preview, clock, before_preview_clear)
         state.showing = enabled
     end
 
-    function self:clear()
+    local function request_clear()
         local failure
         local function cleanup(action)
             local ok,reason=pcall(action)
             if not ok then failure=failure or reason end
         end
-        if state then
-            state.showing=false
+        local owned=state or retiring_state
+        if owned and (state or owned.retry_cleanup) then
+            if owned.list_loader then retiring_state=owned end
+            owned.retry_cleanup=false
+            owned.showing=false
             -- Internal rejection/advance paths also own the root teardown.
             -- The preview capsule must be disabled before any root is destroyed.
-            if before_preview_clear then cleanup(before_preview_clear) end
-            if state.held then cleanup(function() state.held:clear() end) end
-            for _, part in ipairs(state.parts) do
-                if not part.destroy_requested and sdk.is_managed_object(part.object) then
-                    pcall(draw_object, part.object, false)
-                    cleanup(function()
-                        destroy:call(nil, part.object)
-                        part.destroy_requested=true
-                    end)
-                end
+            if before_preview_clear and not owned.preview_cleared then
+                cleanup(function() before_preview_clear();owned.preview_cleared=true end)
             end
-            if not state.destroy_requested and sdk.is_managed_object(state.object) then
-                pcall(draw_object, state.object, false)
+            if owned.held then cleanup(function() owned.held:clear();owned.held=nil end) end
+            local function destroy_part(part)
+                if part.destroy_requested then return end
+                local valid
+                if retiring_state then valid=native_valid(part.object) else valid=sdk.is_managed_object(part.object) end
+                if valid==false then part.native_retired=true;part.destroy_requested=true;return end
+                if valid~=true then owned.retry_cleanup=true;return end
+                pcall(draw_object,part.object,false)
                 cleanup(function()
-                    destroy:call(nil, state.object)
-                    state.destroy_requested=true
+                    destroy:call(nil,part.object)
+                    part.destroy_requested=true
                 end)
             end
+            for _,part in ipairs(owned.parts) do destroy_part(part) end
+            destroy_part(owned)
         end
         -- Retain state for retry on failure, but always attempt the owned root.
-        if failure then error(failure) end
+        if failure then owned.retry_cleanup=true;error(failure) end
         state, retry_at, retry_reason = nil, nil, nil
         rejected_body, rejected_run = nil, nil
     end
 
+    local function retirement_complete()
+        if not retiring_state then return true end
+        if retiring_state.retry_cleanup then return false end
+        if not retiring_state.native_retired and native_valid(retiring_state.object)~=false then return false end
+        for _,part in ipairs(retiring_state.parts) do
+            if not part.native_retired and native_valid(part.object)~=false then return false end
+        end
+        retiring_state=nil
+        return true
+    end
+
+    function self:clear()
+        request_clear()
+        -- External owners discard this handle after a successful clear.
+        if not retirement_complete() then error('owned avatar retirement pending') end
+    end
+
+    local function retire_owned(pose,reason)
+        -- Hold the bank wrappers, resources, root and parts through deferred
+        -- native destruction, including an unverified rollback.
+        retiring_state=state
+        rebuild_run,rebuild_sequence=pose.observer_run_id,pose.observer_sequence
+        request_clear()
+        return false,reason
+    end
+
     local function reject_body(body, run)
-        self:clear()
+        request_clear()
         rejected_body, rejected_run = body, run
         return false, 'observed_body_unavailable'
     end
@@ -500,13 +545,14 @@ function M.new(preview, clock, before_preview_clear)
     end
 
     local function play_variant(selected, bank_type, frame, blend)
+        local bank=selected.native_bank or selected.bank
         state.layer:call("set_LocalBankType", bank_type)
         if blend then
             state.layer:call(
                 "changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)",
-                selected.bank, selected.id, frame, clip_blend_frames, crossfade, smooth_curve)
+                bank, selected.id, frame, clip_blend_frames, crossfade, smooth_curve)
         else
-            state.layer:call("changeMotion(System.UInt32, System.UInt32, System.Single)", selected.bank, selected.id, frame)
+            state.layer:call("changeMotion(System.UInt32, System.UInt32, System.Single)", bank, selected.id, frame)
         end
     end
 
@@ -579,18 +625,28 @@ function M.new(preview, clock, before_preview_clear)
     end
 
     local function select_clip(selected, at)
+        if state.list_loader and state.list_loader:reserved(selected.bank) then
+            return false,'motion_list_alias_reserved'
+        end
         local missing = state.missing
         if same_clip(missing, selected) and at < missing.retry_at then return false, missing.reason end
         if selected.list and not motion_identity.list_for_character(selected.list,state.assets.folder) then
             return false,'motion_list_character_mismatch'
         end
         local checked, variants, native_name, native_end = true, nil, nil, nil
-        if selected.bank_type ~= nil then
+        if selected.list then
+            if not state.motion_lookup then
+                local ok,lookup=pcall(motion_identity.new_lookup)
+                if not ok then return false,'clip_metadata_pending' end
+                state.motion_lookup=lookup
+            end
+        elseif selected.bank_type ~= nil then
             checked, variants, native_name, native_end = pcall(verified_bank_types, state, selected)
         else
             variants = clip_bank_types(state.motion, selected)
         end
-        if checked and selected.list and not state.list_pending then
+        local alias=state.list_loader and state.list_loader:alias_for(selected)
+        if checked and selected.list and not state.list_pending and not alias then
             if state.list_witness==nil then
                 local ok,reader=pcall(motion_identity.new_list_reader,function() return os.time() end)
                 state.list_witness=ok and reader or false
@@ -628,7 +684,8 @@ function M.new(preview, clock, before_preview_clear)
         end
         if selected.list then
             local kind=signed_bank_type(selected.bank_type)
-            local ok,name,duration=pcall(motion_identity.read_clip,state.motion_lookup,state.motion,selected.bank,selected.id,kind,true)
+            local native=for_native_lookup(selected,alias)
+            local ok,name,duration=pcall(motion_identity.read_clip,state.motion_lookup,state.motion,native.bank,selected.id,kind,true)
             if not ok or name==nil then return false,'motion_list_pending' end
             if name~=selected.name then
                 if state.list_pending then cancel_list(at,true) end
@@ -636,7 +693,7 @@ function M.new(preview, clock, before_preview_clear)
             end
             local known,resource=false,nil
             if state.list_witness then
-                known,resource=pcall(state.list_witness.read,state.list_witness,state.motion,selected)
+                known,resource=pcall(state.list_witness.read,state.list_witness,state.motion,native)
             end
             if not known or resource~=selected.list then return false,'motion_list_resource_pending' end
             -- A matching default/other bank does not confirm a resource-bound clip.
@@ -670,7 +727,7 @@ function M.new(preview, clock, before_preview_clear)
         -- after it becomes dominant would replace the blended pose with a jump.
         state.blended_entry = state.blend_until ~= nil
         state.selected = {bank=selected.bank, id=selected.id, name=selected.name, bank_type=selected.bank_type,list=selected.list,
-            continuous_loop=continuous_loop(selected.name)}
+            native_bank=alias,continuous_loop=continuous_loop(selected.name)}
         state.aligned, state.variant = nil, 0
         next_variant(start_frame)
         return true
@@ -715,21 +772,32 @@ function M.new(preview, clock, before_preview_clear)
 
     function self:advance(at)
         if not (state and state.showing and not state.destroy_requested and state.track) then return end
+        if state.list_loader and (native_valid(state.object)~=true or native_valid(state.motion)~=true) then
+            request_clear();return false
+        end
         if not state.track.from and not state.track.target.head then return end
         local moving = state.track.from ~= nil
         local rendered = render_pose(state.track, at or clock())
         if not sdk.is_managed_object(state.object) or (moving and not place(state.transform,rendered)) then
-            self:clear()
+            request_clear()
             return false
         end
         place_head(rendered)
     end
 
     function self:update(player, pose, viewer_role, sample_time)
+        if rebuild_sequence and pose.observer_run_id==rebuild_run then
+            if pose.observer_sequence<rebuild_sequence then return false,'stale_pose' end
+            rebuild_sequence=pose.observer_sequence
+        end
+        if retiring_state then
+            request_clear()
+            if not retirement_complete() then return false,'motion_list_cache_retiring' end
+        end
         if M.on_inspector_sample then
             pcall(M.on_inspector_sample, preview == true, player, state and state.object)
         end
-        if viewer_role ~= 'H' and viewer_role ~= 'G' then self:clear(); return false, 'avatar_role_missing' end
+        if viewer_role ~= 'H' and viewer_role ~= 'G' then request_clear(); return false, 'avatar_role_missing' end
         if state and state.input_run == pose.observer_run_id and state.input_sequence
             and pose.observer_sequence < state.input_sequence then
             return state.showing, 'stale_pose'
@@ -738,10 +806,14 @@ function M.new(preview, clock, before_preview_clear)
             state.phase_seed = nil
         end
         local selected = pose.motion
+        if state and state.list_loader and (native_valid(state.object)~=true or native_valid(state.motion)~=true
+            or not state.list_loader:owns_aliases()) then
+            return retire_owned(pose,'motion_list_rollback_failed')
+        end
         local scenario = pose.campaign_area and pose.campaign_area.scenario
         if viewer_role == 'H' then scenario = other_character[scenario] end
         local assets = character_assets[scenario]
-        if not assets then self:clear(); return false, 'motion_or_scenario_missing' end
+        if not assets then request_clear(); return false, 'motion_or_scenario_missing' end
         -- Only adopt an observed body belonging to the character this role portrays.
         local body = assets.body
         if pose.body_model == nil and state and state.assets == assets then body = state.body end
@@ -753,15 +825,18 @@ function M.new(preview, clock, before_preview_clear)
         else
             rejected_body, rejected_run=nil,nil
         end
-        if state and (state.assets ~= assets or state.body ~= body) then self:clear() end
+        if state and (state.assets ~= assets or state.body ~= body) then
+            request_clear()
+            if not retirement_complete() then return false,'motion_list_cache_retiring' end
+        end
         if state and not sdk.is_managed_object(state.object) then
-            self:clear()
+            request_clear()
             return false, 'object_lost'
         end
         if state and state.list_pending and (state.list_pending_run~=pose.observer_run_id
             or os.time()>=state.list_pending_deadline or not M.valid_motion(selected) or not state.list_loader:pending(selected)) then
             if not cancel_list(sample_time or clock(),false) then
-                self:clear();return false,'motion_list_rollback_failed'
+                return retire_owned(pose,'motion_list_rollback_failed')
             end
         end
         if not M.valid_motion(selected) then
@@ -779,9 +854,13 @@ function M.new(preview, clock, before_preview_clear)
                 retry_at, retry_reason = now + 1, 'motion_banks_unavailable'
                 return false, retry_reason
             end
+            if rebuild_sequence then
+                state.input_run,state.input_sequence=pose.observer_run_id,pose.observer_sequence
+                rebuild_run,rebuild_sequence=nil,nil
+            end
             return false, 'mesh_or_skeleton_pending'
         end
-        if not sdk.is_managed_object(state.object) then self:clear(); return false, 'object_lost' end
+        if not sdk.is_managed_object(state.object) then request_clear(); return false, 'object_lost' end
         state.input_run, state.input_sequence = pose.observer_run_id, pose.observer_sequence
         local at = sample_time or clock()
         local available,ready = pcall(init_layer,now)
@@ -801,7 +880,7 @@ function M.new(preview, clock, before_preview_clear)
             if ready and (now < state.deadline or state.aligned) then
                 changed, unavailable = select_clip(selected, at)
             end
-            if state.list_rollback_failed then self:clear();return false,'motion_list_rollback_failed' end
+            if state.list_rollback_failed then return retire_owned(pose,'motion_list_rollback_failed') end
             if ready and not changed and state.has_verified_animation then
                 set_playback_speed(state, 1)
                 return retain_pose(pose, at, unavailable or 'clip_unavailable_using_previous')
@@ -809,7 +888,7 @@ function M.new(preview, clock, before_preview_clear)
             reason = unavailable or reason
             if now >= state.deadline then
                 if not ready and body~=assets.body then return reject_body(body,pose.observer_run_id) end
-                self:clear(); retry_at, retry_reason = now + 1, reason
+                request_clear(); retry_at, retry_reason = now + 1, reason
             else
                 if changed and state.blend_until and parts_ready() then
                     return apply_pose(pose, at), 'clip_blending'
@@ -819,8 +898,7 @@ function M.new(preview, clock, before_preview_clear)
             return false, reason
         end
         local node = state.layer:call("get_HighestWeightMotionNode")
-        local matches=matches_node(node, selected, state.variants[state.variant], state.native_clip_name)
-        if selected.list then matches=matches and motion_identity.read_bank_type(node)==selected.bank_type end
+        local matches=matches_node(node, state.selected, state.variants[state.variant], state.native_clip_name)
         if not matches then
             if state.blend_until and at < state.blend_until and parts_ready() then
                 return apply_pose(pose, at), 'clip_blending'
@@ -835,7 +913,7 @@ function M.new(preview, clock, before_preview_clear)
                 return retain_pose(pose, at, 'clip_readback_pending')
             end
             visible(false)
-            if now >= state.deadline then self:clear(); retry_at, retry_reason = now + 1, 'clip_readback_pending'
+            if now >= state.deadline then request_clear(); retry_at, retry_reason = now + 1, 'clip_readback_pending'
             elseif state.clip_checks >= 3 then next_variant() end
             return false, 'clip_readback_pending'
         end
@@ -846,7 +924,7 @@ function M.new(preview, clock, before_preview_clear)
             local reason = 'avatar_parts_pending'
             if now >= state.deadline then
                 if body~=assets.body then return reject_body(body,pose.observer_run_id) end
-                self:clear(); retry_at, retry_reason = now + 1, reason
+                request_clear(); retry_at, retry_reason = now + 1, reason
             end
             return false, reason
         end
@@ -869,18 +947,22 @@ function M.new(preview, clock, before_preview_clear)
             state.blended_entry = nil
         end
         if state.list_pending then
-            local observed,resource=pcall(state.list_witness.read,state.list_witness,state.motion,selected)
+            local native=for_native_lookup(selected,state.selected.native_bank)
+            local observed,resource=pcall(state.list_witness.read,state.list_witness,state.motion,native)
             if not observed or resource==nil then return retain_pose(pose,at,'motion_list_resource_pending') end
             if resource~=selected.list then
                 cancel_list(at,true)
-                if state.list_rollback_failed then self:clear();return false,'motion_list_rollback_failed' end
+                if state.list_rollback_failed then return retire_owned(pose,'motion_list_rollback_failed') end
                 return retain_pose(pose,at,'motion_list_resource_mismatch')
             end
-            local ok,committed=pcall(state.list_loader.finish,state.list_loader,selected,true)
+            local ok,committed,retire=pcall(state.list_loader.finish,state.list_loader,selected,true)
             if not ok or not committed then
                 cancel_list(at,true)
-                if state.list_rollback_failed then self:clear();return false,'motion_list_rollback_failed' end
+                if state.list_rollback_failed then return retire_owned(pose,'motion_list_rollback_failed') end
                 return retain_pose(pose,at,'motion_list_commit_failed')
+            end
+            if retire=='alias_cache_verified' then
+                return retire_owned(pose,'motion_list_cache_retiring')
             end
             state.list_pending,state.list_pending_deadline,state.list_pending_run=nil,nil,nil
         end

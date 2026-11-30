@@ -40,10 +40,11 @@ local function fixture(scenario, preview)
     end}
     local node = {call=function(_, name)
         local kind = f.highest_bank_type or f.bank_type
-        if name=='get_MotionBankID' then return 1000 end
-        if name=='get_MotionID' then return f.motion_id or 160 end
-        if name=='get_MotionBankType' then return (f.node_type_mismatch and kind==5 and 9 or kind) & 0xffffffff end
+        if name=='get_MotionBankID' then return f.played_bank or 1000 end
+        if name=='get_MotionID' then return f.played_id or f.motion_id or 160 end
+        if name=='get_MotionBankType' then return (f.node_kind_override or (f.node_type_mismatch and kind==5 and 9 or kind)) & 0xffffffff end
         assert(name=='get_MotionName')
+        if f.played_id and f.remap_names then return f.remap_names[f.played_id] end
         if f.variant_names then return f.variant_names[kind] end
         if f.variant and f.bank_type~=4 then return 'wrong_native_variant' end
         return f.clip_name or exact
@@ -51,12 +52,15 @@ local function fixture(scenario, preview)
     local layer = {get_address=function() return 22 end, call=function(_, name, a, b, c, frames, mode, curve)
         if name=='set_LocalBankType' then f.bank_type=a
         elseif name=='changeMotion(System.UInt32, System.UInt32, System.Single)' then
-            assert(a==1000 and b==160 and (c==0.0 or (f.allow_positioned_transition and c>0.0)))
+            if f.remap_names then assert(a>=0x70000000 and f.remap_names[b]);f.played_bank,f.played_id=a,b
+            else assert(a==1000 and b==160 and (c==0.0 or (f.allow_positioned_transition and c>0.0))) end
             f.start_frame=c
             f.changes=f.changes+1
         elseif name=='changeMotion(System.UInt32, System.UInt32, System.Single, System.Single, via.motion.InterpolationMode, via.motion.InterpolationCurve)' then
-            assert(a==1000 and (b==160 or b==f.extra_motion)
+            if f.remap_names then assert(a>=0x70000000 and f.remap_names[b]);f.played_bank,f.played_id=a,b
+            else assert(a==1000 and (b==160 or b==f.extra_motion)
                 and (c==0.0 or (f.allow_positioned_transition and c>0.0)) and frames>0 and mode==2 and curve==1)
+            end
             f.start_frame=c
             f.blends=(f.blends or 0)+1
             f.changes=f.changes+1
@@ -73,9 +77,13 @@ local function fixture(scenario, preview)
             assert(name=='set_BlendRate' or name=='setup()')
         end
     end}
-    local function active_bank(kind) return {get_address=function() return 70+(kind & 0xffffffff) end,call=function(_, name)
-        if name=='get_BankID' then return 1000 end
+    local function active_bank(kind,slot) return {get_address=function() return slot and slot:get_address() or 70+(kind & 0xffffffff) end,call=function(_, name)
+        if name=='get_BankID' then return slot and slot.BankID or 1000 end
         if name=='get_TargetMotionList' then
+            if f.remap_names then
+                if slot then return slot.list end
+                return {call=function() return 'sectionroot/animation/player/pl00/list/cmn/cmn_move.motlist' end}
+            end
             if f.override_leaf then return {call=function() return f.override_leaf end} end
             return f.banks[2] and f.banks[2].list or nil
         end
@@ -83,11 +91,16 @@ local function fixture(scenario, preview)
         return kind
     end} end
     local owned_motion = {get_address=function() return 20 end, call=function(_, name, a, b, c, d)
+        if name=='get_Valid' then return not f.invalid_motion end
+        if f.invalid_root or f.invalid_motion then
+            f.invalid_bank_reads=(f.invalid_bank_reads or 0)+1
+            error('retired native receiver')
+        end
         if name=='set_JointMap' then assert(a==joints)
         elseif name=='set_TargetBankType' then assert(a==31)
         elseif name=='set_MotionBankAsset' then assert(a==resource)
         elseif name=='setDynamicMotionBankCount(System.Int32)' then
-            assert(a==2 or f.enable_list and a>2 and a<=10);f.dynamic_count=a
+            assert(a==2 or f.enable_list and a>2 and a<=(f.remap_names and 11 or 10));f.dynamic_count=a
             for index in pairs(f.banks) do if index>=a then f.banks[index]=nil end end
         elseif name=='getDynamicMotionBankCount' then return f.dynamic_count or 2
         elseif name=='getDynamicMotionBank(System.Int32)' then return f.banks[a]
@@ -106,10 +119,26 @@ local function fixture(scenario, preview)
         elseif name=='hasMotion(System.UInt32, System.UInt32, System.Int32)' then
             return a==1000 and b==160 and ((f.variant and c==4) or (f.variant_names and f.variant_names[c]~=nil))
         elseif name=='getActiveMotionBankCount' then
+            if f.remap_names then return 1+(f.dynamic_count or 2)-2 end
             return f.active_bank_types and #f.active_bank_types or (f.variant and 1 or 0)
         elseif name=='getActiveMotionBank(System.UInt32)' then
+            if f.remap_names then return active_bank(f.remap_kind or 5,a>0 and f.banks[a+1] or nil) end
             return active_bank(f.active_bank_types and f.active_bank_types[a+1] or 4)
         elseif name=='getMotionInfo(System.UInt32, System.Int32, System.UInt32, via.motion.MotionInfo)' then
+            if f.remap_names then
+                assert(d.initialized)
+                d.name=nil
+                if a==1000 then
+                    f.original_queries=(f.original_queries or 0)+1
+                    d.name=f.remap_names[c] or 'local_only'
+                end
+                for index=2,(f.dynamic_count or 2)-1 do
+                    if f.banks[index].BankID==a and (b & 0xffffffff)==(f.remap_kind or 5) then
+                        d.name=f.alias_query_name or f.remap_names[c]
+                    end
+                end
+                return d.name~=nil
+            end
                 assert(f.ready and d.initialized and a==1000 and (c==160 or c==f.extra_motion),
                 'native metadata queried before the owned motion was ready')
             if f.fail_motion_info then error('native motion metadata is not yet readable') end
@@ -117,6 +146,7 @@ local function fixture(scenario, preview)
             d.end_frame=f.variant_end_frames and f.variant_end_frames[b]
             return d.name~=nil
         elseif name=='getMotionInfo(System.UInt32, System.UInt32, via.motion.MotionInfo)' then
+            if f.remap_names then return false end
             assert(f.ready and c.initialized and a==1000 and (b==160 or b==f.extra_motion),
                 'native metadata queried before the owned motion was ready')
             c.name=f.variant_names[-1]
@@ -125,7 +155,7 @@ local function fixture(scenario, preview)
         elseif name=='setupMotionBank()' then
             f.bank_setups=(f.bank_setups or 0)+1
             assert(not f.list_poisoned,'continued native setup after an unsafe provisional append')
-            if f.banks[2] then
+            if f.banks[2] and not f.remap_names then
                 if f.replace_list_on_setup then
                     f.banks[2]={get_address=function() return 999 end};f.list_poisoned=true;return
                 end
@@ -156,6 +186,8 @@ local function fixture(scenario, preview)
         get_rotation=function() return f.rotation end,
     }
     local object = {get_address=function() return 30 end, call=function(_, name, argument)
+        if name=='get_Valid' then return not f.invalid_root and (f.root_alive==true or f.defer_teardown==true) end
+        if f.invalid_root then f.invalid_root_access=true;error('native access on invalid root') end
         if name=='get_DrawSelf' then return f.drawn end
         if name=='set_DrawSelf' then f.drawn=argument; return end
         if name=='get_Transform' then return transform end
@@ -185,6 +217,7 @@ local function fixture(scenario, preview)
             else assert(name=='getJointByName' and value=='head'); return joint end
         end}
         part.object={get_address=function() return 60+part_index end, call=function(_,name,value)
+            if name=='get_Valid' then return part.alive or f.defer_parts==true end
             if name=='get_DrawSelf' then return part.drawn end
             if name=='set_DrawSelf' then part.drawn=value; return end
             if name=='get_Transform' then return part.transform end
@@ -213,7 +246,10 @@ local function fixture(scenario, preview)
             typeof=function(name) return name end,
             find_type_definition=function(kind)
                 local definition=native_motion_type(kind, f.motion_metadata)
-                if kind=='via.motion.DynamicMotionBankBase' then f.bank_definition=definition end
+                if kind=='via.motion.DynamicMotionBankBase' then
+                    if not f.bank_definition then f.bank_definition=definition end
+                    return f.bank_definition
+                end
                 if definition then return definition end
                 if kind=='via.motion.InterpolationMode' or kind=='via.motion.InterpolationCurve' then
                     return {get_field=function(_, key)
@@ -233,10 +269,14 @@ local function fixture(scenario, preview)
                                 return attachment(argument)
                             end
                             f.created=f.created+1
+                            f.root_alive=true
                             return object
                         end
                         assert(method=='destroy(via.GameObject)')
-                        if argument==object then f.destroyed=f.destroyed+1; return end
+                        if argument==object then
+                            if f.invalid_root then f.invalid_root_access=true;error('destroy called on invalid root') end
+                            f.destroyed=f.destroyed+1;f.root_alive=false;return
+                        end
                         for _,part in ipairs(f.parts) do
                             if argument==part.object then
                                 if f.fail_part_destroy then error('child teardown failed') end
@@ -253,7 +293,7 @@ local function fixture(scenario, preview)
             is_managed_object=function(value)
                 if value==object or value==owned_motion or value==renderer or value==layer then return true end
                 for _,part in ipairs(f.parts) do
-                    if value==part.object or value==part.renderer then return part.alive end
+                    if value==part.object or value==part.renderer then return part.alive or f.defer_parts==true end
                 end
                 return false
             end,
@@ -344,6 +384,129 @@ do
     f=fixture(0)
     f.ignored_setting='OverwriteBankTypeMaskBit'
     rejected(f)
+end
+
+do
+    local f=fixture(0)
+    f.enable_list=true;f.remap_names={};f.variant_names={[5]=exact}
+    local list='sectionroot/animation/player/pl10/list/cmn/cmn_move.motlist'
+    local function select_id(id,resource)
+        f.remap_names[id]='claire_clip_'..id
+        f.pose.motion={bank=1000,bank_type=5,id=id,name=f.remap_names[id],list=resource or list,frame=8,end_frame=50}
+        f.pose.observer_sequence=f.pose.observer_sequence+1
+    end
+    local function confirm()
+        for i=1,12 do
+            local visible,why=f.update('H')
+            if visible and why=='visible' then return end
+        end
+        error('mapped clip did not reach verified playback: '..f.pose.motion.id)
+    end
+    select_id(160);confirm()
+    local alias_a=f.played_bank
+    assert(alias_a~=1000 and f.pose.motion.bank==1000)
+    select_id(161);confirm();assert(f.played_bank~=alias_a)
+    local queries=f.original_queries
+    select_id(160);confirm();assert(f.played_bank==alias_a and f.dynamic_count==4)
+    assert(f.original_queries==queries,'committed alias re-queried the original bank')
+    local changes=f.changes
+    f.pose.motion.bank=alias_a;f.pose.motion.list=nil
+    local visible,reason=f.update('H')
+    assert(visible and reason=='motion_list_alias_reserved' and f.changes==changes)
+    select_id(160,list:gsub('cmn_move','other_list'));confirm();assert(f.played_bank~=alias_a)
+    for id=162,166 do select_id(id);confirm() end
+    assert(f.created==1 and f.dynamic_count==10)
+    local last_verified=f.played_bank
+    f.missing_resource=list:gsub('cmn_move','absent');select_id(200,f.missing_resource)
+    for i=1,4 do f.update('H') end
+    assert(f.created==1 and f.destroyed==0 and f.played_bank==last_verified and f.drawn)
+    select_id(201);f.alias_query_name='wrong_native_clip';f.update('H');f.update('H')
+    assert(f.destroyed==0 and f.dynamic_count==10 and f.played_bank==last_verified and f.drawn,
+        'unverified ninth list retired the current avatar')
+    f.alias_query_name=nil
+    select_id(167);f.defer_teardown=true
+    for i=1,4 do f.update('H') end
+    assert(f.created==1 and f.destroyed==1,'replacement preceded native retirement')
+    f.defer_teardown=false
+    local latest=f.pose.observer_sequence
+    f.pose.observer_sequence=latest-1
+    local _,late=f.update('H')
+    assert(late=='stale_pose' and f.created==1,'late packet rebuilt a retired avatar')
+    f.pose.observer_sequence=latest;confirm()
+    for id=168,176 do select_id(id);confirm() end
+    assert(f.created==3 and f.destroyed==2 and f.played_id==176)
+    -- The previous clip itself uses an alias. A bad provisional list must
+    -- replay that exact local bank while retaining the original source key.
+    local prior=f.played_bank
+    select_id(177);f.update('H')
+    f.alias_query_name='wrong_native_clip'
+    local _,mismatch=f.update('H')
+    assert(mismatch=='motion_list_clip_mismatch' and f.played_bank==prior and f.played_id==176)
+    f.alias_query_name=nil;select_id(176);confirm()
+    -- A replaced native slot may expose exactly the same IDs and path.
+    -- Only the original owned wrapper may back a committed alias.
+    local original=f.banks[3]
+    f.banks[3]=setmetatable({get_address=function() return 99000 end},{__index=original})
+    f.defer_teardown=true
+    local still_visible,why=f.update('H')
+    assert(not still_visible and why=='motion_list_rollback_failed' and f.destroyed==3,
+        'foreign native slot retained ownership of a committed alias')
+    f.update('H');assert(f.created==3,'unsafe retirement built over a live owned avatar')
+end
+
+for _,flag in ipairs({'invalid_root','invalid_motion'}) do
+    local f=fixture(0);f.enable_list=true;f.remap_names={[160]=exact};f.variant_names={}
+    f.pose.motion.bank_type=5;f.pose.motion.list='sectionroot/animation/player/pl10/list/cmn/cmn_move.motlist'
+    for i=1,5 do f.update('H') end
+    assert(f.played_id==160)
+    f[flag]=true
+    f.defer_parts=true
+    local visible=f.update('H')
+    assert(not visible and not f.invalid_bank_reads and not f.invalid_root_access,'alias ownership or cleanup touched an invalid native receiver')
+    f[flag]=false
+    f.update('H')
+    assert(f.created==1,'an undestroyed child survived into the replacement avatar')
+    f.defer_parts=false
+    f.update('H')
+    assert(f.created==2,'retirement did not finish after the final child became invalid')
+end
+for _,pathway in ipairs({'external','body','advance'}) do
+    local f=fixture(0,pathway=='external');f.enable_list=true;f.remap_names={[160]=exact};f.variant_names={}
+    f.pose.motion.bank_type=5;f.pose.motion.list='sectionroot/animation/player/pl10/list/cmn/cmn_move.motlist'
+    for i=1,5 do f.update('H') end
+    assert(f.played_id==160)
+    f.defer_teardown=true;f.defer_parts=true
+    if pathway=='external' then
+        f.before_clear=function() f.preview_detaches=(f.preview_detaches or 0)+1 end
+        assert(not pcall(f.instance.clear,f.instance),'clear reported success before native retirement')
+        assert(not pcall(f.instance.clear,f.instance) and f.preview_detaches==1)
+    elseif pathway=='body' then
+        f.pose.body_model='pl1003';f.update('H')
+    else
+        f.pose.observer_sequence=2;f.pose.origin.x=2;f.clock=1.1;f.update('H')
+        local writes=f.position_writes
+        f.invalid_root=true;f.clock=1.15
+        assert(f.instance:advance(f.clock)==false and f.position_writes==writes and not f.invalid_root_access)
+    end
+    f.update('H');assert(f.created==1,'replacement was built before native retirement: '..pathway)
+    f.defer_teardown=false;f.defer_parts=false
+    if pathway=='advance' then f.root_alive=false;f.invalid_root=false end
+    assert(pcall(f.instance.clear,f.instance),'retirement did not complete')
+    f.update('H');assert(f.created==2)
+end
+
+do
+    local f=fixture(0);f.enable_list=true;f.remap_kind=0xffffffff
+    f.variant_names={};f.remap_names={[160]='clip_a',[161]='clip_b'}
+    f.pose.motion={bank=1000,bank_type=0xffffffff,id=160,name='clip_a',frame=8,end_frame=50,
+        list='sectionroot/animation/player/pl10/list/cmn/cmn_move.motlist'}
+    for i=1,5 do f.update('H') end
+    assert(f.drawn and f.played_id==160)
+    f.pose.motion.id,f.pose.motion.name=161,'clip_b';f.pose.observer_sequence=2
+    f.update('H');f.alias_query_name='bad_clip';f.update('H')
+    f.node_kind_override=4;f.clock=3
+    local _,reason=f.update('H')
+    assert(reason=='clip_rollback_unverified','list-bound rollback accepted the wrong UInt32 bank type')
 end
 
 for scenario=0,1 do
