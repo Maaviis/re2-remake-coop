@@ -5,6 +5,14 @@ local path='sectionroot/animation/player/pl10/motion/test_guest_run.motlist'
 local function fixture()
     local f={now=100,count=0,slots={},loads=0,allocations=0,source_writes=0,resources=0}
     local function object(id,call) return {get_address=function() return id end,call=call} end
+    function f.seed_bank(index,priority)
+        local existing=object(500+index,function(_,name)
+            if name=='get_Priority' or name=='get_Order' then return priority end
+            error('existing native bank must only be read: '..name)
+        end)
+        f.slots[index]=existing;f.count=math.max(f.count,index+1)
+        return existing
+    end
     local native_holder=object(50,function(_,name)
         assert(name=='get_ResourcePath');return f.path or 'natives/stm/'..path..'.99'
     end)
@@ -15,6 +23,9 @@ local function fixture()
         error('unexpected bank call:'..name)
     end)
     f.source=object(10,function(_,name,index,kind,id,info)
+        if name:match('^set') or name=='setupMotionBank()' then
+            f.source_writes=f.source_writes+1;error('local player motion must only be read')
+        end
         if name=='getActiveMotionBankCount' then f.resources=f.resources+1;return f.active_count or 1 end
         if name=='getActiveMotionBank(System.UInt32)' then
             if index==1 and f.other_bank then return f.other_bank end
@@ -69,9 +80,15 @@ local function fixture()
                     return {get_address=function() return 9000 end,call=function(_,method)
                         assert(method=='get_ResourcePath');return f.wrong_readback_path or value.path end}
                 end
+                -- RE2 TDB70: Priority and Order access the same native int32.
+                if name=='get_Priority' or name=='get_Order' then return self.priority_order end
                 if name:match('^get_') then return self[name:sub(5)] end
                 assert(self.initialized and name:match('^set_'))
                 if name==f.ignore_bank_setter then return end
+                if name=='set_Priority' or name=='set_Order' then
+                    f[name..'_calls']=(f[name..'_calls'] or 0)+1
+                    self.priority_order=value;return
+                end
                 self[name:sub(5)]=value
             end)
             function obj:add_ref() self.retained=true;return self end
@@ -94,6 +111,46 @@ local function fixture()
 end
 
 local f=fixture()
+do
+    local high=fixture()
+    local existing0,existing1=high.seed_bank(0,1000),high.seed_bank(1,-4)
+    local imported=high.api.new_list_loader(high.owned,high.source,'pl1000')
+    assert(imported:load(high.selected),
+        'Priority/Order alias: writing append slot 2 overwrote required priority 1001')
+    assert(high.count==3 and high.slots[0]==existing0 and high.slots[1]==existing1)
+    assert(high.slots[2]:call('get_Priority')==1001 and high.slots[2]:call('get_Order')==1001,
+        'appended bank must keep highest native priority + 1 in the shared field')
+    assert(high.set_Priority_calls==1 and not high.set_Order_calls and high.source_writes==0)
+    assert(imported:finish(high.selected,false) and high.count==2
+        and high.slots[0]==existing0 and high.slots[1]==existing1 and high.loads==2,
+        'rollback changed a preexisting native bank or the append slot')
+    assert(existing0:call('get_Priority')==1000 and existing1:call('get_Priority')==-4)
+end
+do
+    local edge=fixture();local existing=edge.seed_bank(0,0x7ffffffe)
+    local imported=edge.api.new_list_loader(edge.owned,edge.source,'pl1000')
+    assert(imported:load(edge.selected) and edge.slots[1]:call('get_Priority')==0x7fffffff,
+        'highest representable new int32 priority was rejected or overwritten')
+    assert(imported:finish(edge.selected,true))
+    local extra={bank=1001,bank_type=5,list=path:gsub('test_guest_run','overflow')}
+    assert(not imported:load(extra) and edge.count==2 and edge.slots[0]==existing
+        and edge.resource_calls==1 and edge.allocations==1 and edge.source_writes==0,
+        'int32 priority overflow reached resource allocation or changed existing slots')
+end
+for _,priority in ipairs({0x7fffffff,0x80000000,-0x80000001,1.5}) do
+    local bad=fixture();local existing=bad.seed_bank(0,priority)
+    local imported=bad.api.new_list_loader(bad.owned,bad.source,'pl1000')
+    assert(not imported:load(bad.selected) and bad.count==1 and bad.slots[0]==existing
+        and not bad.resource_calls and bad.allocations==0 and bad.source_writes==0,
+        'invalid/overflowing native priority did not stop before creating resources')
+end
+do
+    local negative=fixture();local existing=negative.seed_bank(0,-100)
+    local imported=negative.api.new_list_loader(negative.owned,negative.source,'pl1000')
+    assert(imported:load(negative.selected) and negative.slots[1]:call('get_Priority')==1
+        and negative.slots[0]==existing and negative.source_writes==0,
+        'negative native priority lost the existing max(0, priority)+1 policy')
+end
 assert(type(f.api.new_list_reader)=='function' and type(f.api.new_list_loader)=='function',
     'native selected motion-list transport and owned bank loader are missing')
 assert(f.api.valid_list(path) and not f.api.valid_list(path..'.99'))
@@ -195,7 +252,7 @@ f.count=0
 assert(not loader:finish(another_bank,false) and not f.out_of_range,
     'rollback read a slot after its owning array was shrunk')
 
-for _,setter in ipairs({'set_MotionList','set_BankType','set_OverwriteBankID'}) do
+for _,setter in ipairs({'set_MotionList','set_BankType','set_OverwriteBankID','set_Priority'}) do
     f=fixture();f.ignore_bank_setter=setter
     loader=f.api.new_list_loader(f.owned,f.source,'pl1000')
     assert(not loader:load(f.selected) and f.count==0 and f.loads==0,

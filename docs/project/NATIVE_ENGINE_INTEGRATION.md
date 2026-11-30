@@ -640,3 +640,46 @@ Implementierung und native ABI-Prüfung: `gpt-6.2-astra/high`.
 Unabhängige Fehlergegenproben: `gpt-6.2-sol/high`. Vorschauintegration und
 späte Scope-Prüfung: Koordinator. Kein Spiel wurde durch einen Agenten
 gestartet und keine neue physische Instanz im laufenden Spiel angelegt.
+
+### 30. November 2026: nativer Alias blockiert den Motionlisten-Import
+
+Im später ausdrücklich erlaubten isolierten Versuch liefen zwei echte
+RE2-Prozesse auf einem PC. Eine übertragene Leon-Figur war im zweiten
+Prozess sichtbar. Beim anschließenden Leon/Claire-Vergleich scheiterte der
+Import auf beiden Empfängern an `new_bank.validate_Priority`: erwartet
+`1001`, tatsächlich `2`. Beide Prozesse waren in map347/area0; die beiden
+nativen Geschichten hatten unterschiedliche Szenariowerte. Der private
+Diagnosekanal prüfte gezielt denselben Renderer und erteilte keine
+Steam- oder Kampagnenfreigabe.
+
+Der Abgleich beider lokalen EXE-Versionen bestätigt, dass
+`via.motion.DynamicMotionBankBase.Priority` und `Order` dasselbe
+`System.Int32`-Feld adressieren. Beide Getter registrieren Wrapper-RVA
+`0x64CD20`, beide Setter `0x6585A0`. Die Getter-Implementierung bei
+`0x52610` liest `[rdx+0x10]`; die Setter-Implementierung bei `0x53670`
+schreibt dort unmittelbar den Parameter. Der Loader schrieb erst die
+Priorität `1001` und anschließend über deren Alias den Arrayindex `2`.
+Die folgende Rückleseprüfung verwarf deshalb die neue Bank vor dem Anhängen.
+
+Der gezielte Fix schreibt und prüft nur `Priority`. Der Slotindex bleibt
+unverändert im separaten `setDynamicMotionBank(index, bank)`-Pfad.
+Die Regression bildet den gemeinsamen nativen Speicher ab und scheiterte
+vor der Änderung mit genau dem beobachteten Fehler. Sie erhält Prüfungen
+für Ressourcenidentität, vorhandene Slots, Rückbau, Int32-Grenzen und
+ausbleibende Schreibzugriffe auf den lokalen Spieler.
+
+Im nativen Gegenlauf erreichte der Import danach `motion_list_pending`.
+Die folgende Clipauswahl meldete jedoch `motion_list_clip_mismatch`.
+Damit ist der Aliasfehler behoben, die Unsichtbarkeit im Leon/Claire-Fall
+noch nicht vollständig behoben. Die korrekte Auswahlreihenfolge der
+importierten Bank ist der nächste isolierte Prüfschritt. Keine Aussage
+über Laufanimationen, Kollision, regulären Steam-Koop oder E4 folgt aus
+diesem Diagnoseversuch.
+
+EXE-SHA-256 für den statischen Vergleich:
+`6caaa815bf9e95f8a841bc81fdf29fec55e836c87bab8a76d55c69bef9ada941`
+und `6dc1a5eb0eaead5a807a7f34b1f5316e13f3a3645d4d2c9c71ed70943a8a8160`.
+Implementierung und Regression: `gpt-6.1-sol/medium`;
+unabhängiger nativer Abgleich und Review: `gpt-6.2-astra/high`;
+Runtime-Bedienung und Sichtprüfung: Koordinator. Die zusätzlichen
+Messskripte bleiben außerhalb des Verbraucherpakets.

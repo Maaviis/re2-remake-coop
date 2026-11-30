@@ -159,7 +159,7 @@ function M.new_list_loader(owned,source,character)
     local resource_path=checked('via.ResourceHolder','get_ResourcePath','System.String')
     local properties={{'OverwriteBankID','System.Boolean'},{'BankID','System.UInt32'},
         {'OverwriteBankType','System.Boolean'},{'BankType','System.UInt32'},
-        {'Priority','System.Int32'},{'Order','System.Int32'}}
+        {'Priority','System.Int32'}} -- TDB70 Order aliases Priority; the array slot is set separately.
     local accessors={}
     for index,property in ipairs(properties) do
         local name,typ=property[1],property[2]
@@ -261,7 +261,7 @@ function M.new_list_loader(owned,source,character)
         local stored=get_list:call(bank)
         if not stored or canonical_list(resource_path:call(holder))~=selected.list
             or canonical_list(resource_path:call(stored))~=selected.list then return nil end
-        local values={true,selected.bank,true,selected.bank_type,max_priority+1,size}
+        local values={true,selected.bank,true,selected.bank_type,max_priority+1}
         for index,property in ipairs(accessors) do
             property.set:call(bank,values[index])
         end
