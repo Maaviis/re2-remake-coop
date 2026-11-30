@@ -1,5 +1,48 @@
 # Arbeitsplan: RE2 Remake Koop
 
+## Präzisierter nativer Validierungspunkt (30. November)
+
+Die passive Vorprüfung aus #190 beobachtet zuletzt den numerischen Titelzustand
+1 bei noch geschlossenen Menüs. Die separate TDB-70-Metadatenquelle benennt ihn
+als `INITIALIZE`; die Ursache des Wartens ist offen. Der nächste echte Lauf muss
+zuerst den regulären Titeleinstieg des Testaufbaus bestätigen. Native Setter,
+Titel-/Pending-Ausnahmen und zusätzliche Ladefreigaben sind keine Abkürzung.
+
+Die optionale Zustandsanzeige ist für Tabellen und Userdata E2-geprüft. Ein neuer
+Spielstart allein für den zusätzlichen Enumtext ist nicht erforderlich. Der
+gemeinsame Continue-Vertrag bleibt bei Sasha; es folgt keine Inventararbeit vor
+dem bestätigten Checkpointablauf.
+[Aktueller E3-Befund](../../validation/native-title-state-e3-2026-11-30.json).
+
+## Nächster MVC-Fortsetzen-Schritt (29. November, Draft #190)
+
+Maaviis/Codex verantwortet weiterhin Speichern/Fortsetzen. Sasha (@bySenom)
+entscheidet mit dem Entwickler für den nativen New-Game-/Titeleinstieg über den
+gemeinsamen MVC-Vertrag aus #182. Der aktuelle Verbraucherstand #183 ist von den
+isolierten Diagnoseläufen zu unterscheiden.
+
+1. Mit dem Eigentümer des nativen Titeleinstiegs den vorhandenen Weg zum wirklich
+   geöffneten Titelmenü für die isolierte Diagnose abstimmen. Erster erfasster
+   Blocker ist `title_open=false` bei sonst ruhiger Titelvorprüfung, anschließend
+   `probe_preflight_timeout`; kein Aufruf von `updateSaveFileDetailTbl(0)`.
+2. Danach den vollständigen aktuellen Profilklon mit unveränderten Bytes und
+   Zeitstempeln erneut verwenden. Schutz-/Pending-/Titelgates erhalten, einen
+   Katalogaufruf markieren und zweimal stabile native Referenz beobachten. Die
+   historischen drei Dateien sind wegen abweichender angeforderter Größen keine
+   gültige Positivkontrolle dieses normalen Steam-Namensraums.
+3. Fehlender/fremder Gastslot benötigt einen eigens belegten nativen Byte- und
+   Metadatenpfad. Keine erfolgreiche Gegenprobe aus bloßem physischem Entfernen
+   von Dateien oder vorhandenem Steam-Cache ableiten. Quelle/lokale Ableitung und
+   Gastcontrollerwahl aus aktuellem #183 gemeinsam mit Sasha binden.
+4. Erst nach abgestimmtem Vertrag folgen gemeinsames Continue, Abbrucherhalt des
+   letzten MVC-Host-Checkpoints sowie normaler Steam-Neustart und E4. Persönliches
+   Gastinventar folgt nach dem bestätigten Checkpointablauf.
+
+Messstand und genaue Grenzen stehen im
+[E3-Bericht](../../validation/native-catalog-coexistence-e3-2026-11-29.json).
+Die folgenden Archiv-Abschnitte beschreiben frühere Builds; sie werden nicht
+ungeprüft an den MVC-Verbraucherstart angeschlossen.
+
 ## Archivgebundener Ladeauftrag: Reviewentwurf Schema 5 (E2/E3)
 
 Der eigene Draft implementiert die lokale Schema-5-Policy, die native

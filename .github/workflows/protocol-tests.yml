@@ -73,6 +73,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir staging/save-guard-build -C Release --output-on-failure
           exit $LASTEXITCODE
+      - name: Build isolated catalog observer and fixtures
+        shell: pwsh
+        run: |
+          cmake -S network/native_catalog_observer -B staging/catalog-observer-build -A x64 "-DREFRAMEWORK_INCLUDE_DIR=$env:GITHUB_WORKSPACE/staging/sdk/reframework/include"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build staging/catalog-observer-build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir staging/catalog-observer-build -C Release --output-on-failure
+          exit $LASTEXITCODE
       - name: Build and verify portable test package
         shell: pwsh
         run: |

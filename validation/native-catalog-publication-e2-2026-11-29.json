@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-29",
+  "evidence_level": "E2",
+  "scope": "standalone diagnostic atomic receipt publication under a brief Windows reader",
+  "base_commit": "94019e59b12e12de28808d6a791224c94ab38e89",
+  "regression_before_fix": {
+    "program": "test_catalog_snapshot",
+    "exit_code": 1,
+    "message": "brief receipt reader retired publication"
+  },
+  "after_fix": {
+    "native_ctests_passed": 5,
+    "transient_reader_recovers": true,
+    "permanent_lock_still_retires_without_sample_advance": true,
+    "diagnostic_dll_sha256": "7bee804736a3d7f9872e0f03434f64850b99e15dce045adf4afd41b21ef72f4d",
+    "compiler": "MSVC Release /W4 /WX"
+  },
+  "replacement_policy": {
+    "win32_errors_retried": [5, 32, 33],
+    "maximum_attempts": 20,
+    "requested_wait_ms": 5,
+    "elapsed_cutoff_ms": 100,
+    "freshness_advances_only_after_success": true,
+    "persistent_failure_retirement_preserved": true
+  },
+  "review": {
+    "model": "gpt-6.2-sol",
+    "effort": "high",
+    "reason": "atomic Windows replacement and diagnostic freshness under concurrent readers",
+    "source_diff_accepted": true
+  },
+  "limits": [
+    "This fixture starts no RE2 process and proves no native catalog result.",
+    "Wait scheduling may exceed the requested sleep duration; the diagnostic callback can stall briefly under contention.",
+    "Consumer packaging, shared Continue admission and game save/load behavior are unchanged."
+  ]
+}
