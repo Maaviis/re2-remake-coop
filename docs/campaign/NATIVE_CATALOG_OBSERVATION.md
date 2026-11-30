@@ -109,6 +109,14 @@ keinen Titeleinstieg und ändert keine Zulassung. Ein beobachteter Zustandsname
 belegt den aktuellen Enginezustand, nicht dessen Ursache oder die sichere Wirkung
 eines späteren Zustandswechsels.
 
+Die Feldliste kann als Lua-Tabelle oder als indexierbares Userdata vorliegen.
+Der gepinnte [REFramework-Binder](https://github.com/praydog/REFramework/blob/d1461375aee4ec3f313170f8eaad12064eb542d9/src/mods/bindings/Sdk.cpp#L1814-L1821)
+gibt einen C++-Vektor zurück; [Sol beschreibt solche Container als Userdata](https://sol2.readthedocs.io/en/latest/containers.html).
+Beide Formen werden begrenzt gelesen. Der zusätzliche E2-Fall mit tatsächlichem
+Lua-Userdata scheiterte zuerst am Tabellenfilter und besteht nach dessen Korrektur.
+Der native Lauf beobachtete die Listenform selbst nicht; ein fehlender Name wird
+daher nicht allein als Beweis dieser Ursache ausgegeben.
+
 Nach Ende einer ausstehenden Kataloganfrage wird die erwartete Slotreferenz
 an getrennten Zeitpunkten bestätigt. Eine zwischendurch erneut ausstehende
 Anfrage oder nicht verfügbare Tabelle verwirft vorherige Vergleichsproben,

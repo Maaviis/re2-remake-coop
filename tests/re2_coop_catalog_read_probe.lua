@@ -19,9 +19,10 @@ local function title_state(title)
     local found,fields=pcall(function()
         return sdk.find_type_definition('app.ropeway.gamemastering.TitleFlow.State'):get_fields()
     end)
-    if found and type(fields)=='table' then
-        for index,field in ipairs(fields) do
-            if index>128 then break end
+    if found and (type(fields)=='table' or type(fields)=='userdata') then
+        for index=1,128 do
+            local indexed,field=pcall(function() return fields[index] end)
+            if not indexed or field==nil then break end
             local named,name=pcall(function()
                 if field:is_static() and field:get_data(nil)==value then return field:get_name() end
             end)

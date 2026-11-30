@@ -86,7 +86,7 @@ local function fixture(present)
             end,
             find_type_definition=function(name)
                 if name=='app.ropeway.gamemastering.TitleFlow.State' then
-                    return {get_fields=function() return {{is_static=function() return true end,
+                    return {get_fields=function() if f.fields_userdata then return f.fields_userdata end;return {{is_static=function() return true end,
                         get_data=function(_,object) assert(object==nil);return 7 end,
                         get_name=function() return f.enum_name or 'FIXTURE_WAIT' end}} end}
                 end
@@ -131,6 +131,21 @@ end
 do
     local f=fixture(true);f.enum_name=string.rep('x',1000);f:step(100)
     assert(f.files.native_catalog_read_probe.preflight.title_state.name==nil,'unbounded enum name exported')
+end
+do
+    -- Sol returns an unwrapped C++ vector as iterable userdata. A temporary
+    -- handle supplies that Lua shape without loading any native SDK or game.
+    local f=fixture(true);local handle=assert(io.tmpfile());local previous=getmetatable(handle)
+    local fields={{is_static=function() return true end,get_data=function() return 7 end,
+        get_name=function() return 'FIXTURE_USERDATA' end}}
+    debug.setmetatable(handle,{__index=function(_,index) return fields[index] end})
+    f.fields_userdata=handle
+    local ok,reason=pcall(function()
+        local result=f:step(100)
+        assert(result.preflight.title_state.name=='FIXTURE_USERDATA','native vector shape was ignored')
+        assert(f.requests==0,'optional enum observation issued a catalog request')
+    end)
+    debug.setmetatable(handle,previous);handle:close();assert(ok,reason)
 end
 for _,present in ipairs({true,false}) do
     local f=fixture(present);f:request();local result=f:finish()
