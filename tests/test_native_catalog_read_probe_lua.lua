@@ -38,7 +38,11 @@ local function fixture(present)
         if method=='getScenarioTypeFromDetailString' then assert(mode==detail);return 0 end
         error('forbidden_native_call_'..method)
     end)
-    local title=object('title',function() error('title_method_not_needed') end)
+    local title=object('title',function(_,method)
+        assert(method=='get_StateValue','forbidden_title_mutation')
+        if f.title_state_error then error('fixture_getter_unavailable') end
+        return f.title_state or 7
+    end)
     local flow=object('flow',function(_,method)
         if method=='get_IsInTitle' then return not f.outside_title end
         if method=='get_IsInLoadGameData' then return false end
@@ -46,7 +50,7 @@ local function fixture(present)
         error('forbidden_flow_call_'..method)
     end)
     local gui=object('gui',function(_,method)
-        if method=='isTitleMenuOpened' then return true end
+        if method=='isTitleMenuOpened' then return f.title_open~=false end
         assert(({isBusyLoad=true,isBusyMenuStory=true,isBusyMenuMain=true,isBusyMenuScenario=true,isBusySelectDifficulty=true})[method],
             'forbidden_gui_call_'..method)
         return false
@@ -81,6 +85,11 @@ local function fixture(present)
                     ['app.ropeway.gui.GUIMaster']=gui,['app.ropeway.PlayerManager']=players})[name]
             end,
             find_type_definition=function(name)
+                if name=='app.ropeway.gamemastering.TitleFlow.State' then
+                    return {get_fields=function() return {{is_static=function() return true end,
+                        get_data=function(_,object) assert(object==nil);return 7 end,
+                        get_name=function() return f.enum_name or 'FIXTURE_WAIT' end}} end}
+                end
                 assert(name=='via.storage.saveService.SaveService')
                 return {get_method=function(_,method) return methods[method] end}
             end}}, {__index=_G})
@@ -104,6 +113,25 @@ local function fixture(present)
     f:reload();return f
 end
 
+do
+    local f=fixture(true);f.title_open=false
+    local result=f:step(100)
+    assert(result.waiting_reason=='native_title_not_idle' and f.requests==0)
+    assert(result.preflight.title_state.available and result.preflight.title_state.value==7
+        and result.preflight.title_state.name=='FIXTURE_WAIT','closed title state is not observed')
+    result=f:step(191)
+    assert(result.phase=='failed' and result.reason=='probe_preflight_timeout' and f.requests==0,
+        'closed title diagnostic bypassed existing timeout')
+end
+do
+    local f=fixture(true);f.title_state_error=true;f:request();local result=f:finish()
+    assert(result.phase=='complete' and result.preflight.title_state.available==false and f.requests==1,
+        'optional title getter failure changed catalog admission')
+end
+do
+    local f=fixture(true);f.enum_name=string.rep('x',1000);f:step(100)
+    assert(f.files.native_catalog_read_probe.preflight.title_state.name==nil,'unbounded enum name exported')
+end
 for _,present in ipairs({true,false}) do
     local f=fixture(present);f:request();local result=f:finish()
     assert(result.phase=='complete' and result.catalog.selected_present==present and f.requests==1)

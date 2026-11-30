@@ -9,6 +9,29 @@ local function read(name)
     local ok, value = pcall(json.load_file, name)
     return ok and type(value)=='table' and value or nil
 end
+local function title_state(title)
+    -- Same read-only getter used by re2_coop_title_trace.lua. Optional detail
+    -- for the title owner; it never changes admission or requests a transition.
+    if not title then return {available=false} end
+    local ok,value=pcall(title.call,title,'get_StateValue')
+    if not ok or math.type(value)~='integer' then return {available=false} end
+    local result={available=true,value=value}
+    local found,fields=pcall(function()
+        return sdk.find_type_definition('app.ropeway.gamemastering.TitleFlow.State'):get_fields()
+    end)
+    if found and type(fields)=='table' then
+        for index,field in ipairs(fields) do
+            if index>128 then break end
+            local named,name=pcall(function()
+                if field:is_static() and field:get_data(nil)==value then return field:get_name() end
+            end)
+            if named and type(name)=='string' and #name<=96 and name:match('^[A-Za-z_][A-Za-z0-9_]*$') then
+                result.name=name;break
+            end
+        end
+    end
+    return result
+end
 local function fresh(value, now)
     return type(value)=='table' and type(value.at)=='number' and 0<=now-value.at and now-value.at<=3
 end
@@ -143,7 +166,8 @@ local function tick()
         standard_mount=getter('get_SaveMountPath')=='./win64_save',standard_directory=getter('get_SaveDirectoryPath')=='SAVESERVICE-LINE-0-',
         busy_load=gui:call('isBusyLoad'),busy_story=gui:call('isBusyMenuStory'),busy_scenario=gui:call('isBusyMenuScenario'),
         busy_difficulty=gui:call('isBusySelectDifficulty'),title_open=gui:call('isTitleMenuOpened'),main_busy=gui:call('isBusyMenuMain'),
-        has_player=players and players:call('get_CurrentPlayer')~=nil or false}
+        has_player=players and players:call('get_CurrentPlayer')~=nil or false,
+        title_state=title_state(title)}
     output.preflight=state
     local idle=state.in_title==true and state.has_title and state.load_flow==false and state.busy==false and state.error_busy==false
         and state.service_present==true and state.save_state==1 and state.standard_mount and state.standard_directory

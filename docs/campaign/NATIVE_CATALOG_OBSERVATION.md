@@ -101,6 +101,14 @@ Kataloganfrage oder ausstehende Beobachter-Leseanfragen auch bei einem
 unveränderten Beobachtersample. Die bestehenden Sperrbedingungen bleiben dabei
 erhalten; diese Angaben dienen der Bestimmung des ersten blockierenden Schritts.
 
+`preflight.title_state` ergänzt den rein lesenden `TitleFlow.get_StateValue` aus
+dem vorhandenen Titel-Trace: `available`, bei Erfolg der ganzzahlige `value` und
+optional ein passender statischer Enumname. Es werden höchstens 128 Felder und
+96 Zeichen pro Name betrachtet. Ein nicht lesbarer Getter oder Enumname erzeugt
+keinen Titeleinstieg und ändert keine Zulassung. Ein beobachteter Zustandsname
+belegt den aktuellen Enginezustand, nicht dessen Ursache oder die sichere Wirkung
+eines späteren Zustandswechsels.
+
 Nach Ende einer ausstehenden Kataloganfrage wird die erwartete Slotreferenz
 an getrennten Zeitpunkten bestätigt. Eine zwischendurch erneut ausstehende
 Anfrage oder nicht verfügbare Tabelle verwirft vorherige Vergleichsproben,
